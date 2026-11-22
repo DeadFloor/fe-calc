@@ -142,21 +142,49 @@
   /* ---- defaults ---- */
   var DEFAULT_GAS = ["H2", "CO", "CH4", "C2H4"];
   var DEFAULT_LIQ = ["MeOH", "EtOH", "nPrOH", "MeCHO", "AllylOH"];
+  /* Schema 2 (v1.5.1): liquid sampling interval liqH (default 2 h) drives the default swaps; exFirst toggles the
+     default exclusion of the first injection after each swap; swaps may carry pinned: true (planned time set by hand). */
+  var OLD_DEFAULT_SWAPS = ["2026-11-26T16:08:55", "2026-11-26T21:52:07", "2026-11-27T03:56:46"];
+  function blankSwap(planned) { return { planned: planned || "", actual: "", salt: false, note: "" }; }
   function defaults() {
-    return {
-      schema: 1, runName: "", notes: "",
+    var d = {
+      schema: 2, runName: "", notes: "",
       I_mA: "", area: "1", flow: "20", gasRef: "std", T: "298.15", P: "101325",
       pH: "", eref: "agcl_sat", E0: "0.197", slopeMode: "0591", irMode: "ci", Ru: "", fComp: "0",
-      runStart: "2026-11-26T10:00:00", firstInj: "2026-11-26T10:15:00", interval: "1287", blockH: "4", runH: "24", liqH: "6",
-      swaps: [
-        { planned: "2026-11-26T16:08:55", actual: "", salt: false, note: "" },
-        { planned: "2026-11-26T21:52:07", actual: "", salt: false, note: "" },
-        { planned: "2026-11-27T03:56:46", actual: "", salt: false, note: "" }
-      ],
+      runStart: "2026-11-26T10:00:00", firstInj: "2026-11-26T10:15:00", interval: "1287", blockH: "4", runH: "24", liqH: "2", exFirst: true,
+      swaps: [],
       final: { planned: "2026-11-27T10:00:00", actual: "", salt: false, note: "" },
       gasIds: DEFAULT_GAS.slice(), liqIds: DEFAULT_LIQ.slice(),
       inj: {}, liq: {}, h2Thresh: "5", guardS: "300"
     };
+    d.swaps = autoSwaps(d).map(blankSwap);
+    return d;
+  }
+  function hasLiqData(L) {
+    if (!L) return false;
+    if (["Vw", "Vc", "Qm"].some(function (k) { return L[k] != null && String(L[k]).trim() !== ""; })) return true;
+    return Object.keys(L.c || {}).some(function (id) { var c = L.c[id] || {}; return [c.we, c.ce].some(function (v) { return v != null && String(v).trim() !== ""; }); });
+  }
+  function swapHasData(s) { return !!(s && (String(s.actual || "").trim() || s.pinned || s.salt || String(s.note || "").trim())); }
+  /* Fill fields missing from older records (schema 1, v1.5.0) without changing their swaps or data. */
+  function migrate(st) {
+    var d = defaults(), o = Object.assign({}, st);
+    ["runName", "notes", "I_mA", "area", "flow", "gasRef", "T", "P", "pH", "eref", "E0", "slopeMode", "irMode", "Ru", "fComp", "runStart", "firstInj", "interval", "blockH", "runH", "h2Thresh", "guardS"].forEach(function (k) { if (o[k] == null) o[k] = d[k]; });
+    if (o.liqH == null || o.liqH === "") o.liqH = (o.schema || 1) < 2 ? "6" : d.liqH; /* v1.5.0 records were planned on 6 h windows */
+    if (o.exFirst == null) o.exFirst = true;
+    if (!Array.isArray(o.swaps)) o.swaps = d.swaps;
+    o.swaps = o.swaps.map(function (x) { return Object.assign(blankSwap(), x || {}); });
+    o.final = Object.assign({ planned: toInputSGT(parseSGT(o.runStart) + pnum(o.runH) * 3600e3), actual: "", salt: false, note: "" }, o.final || {});
+    o.gasIds = Array.isArray(o.gasIds) ? o.gasIds : d.gasIds; o.liqIds = Array.isArray(o.liqIds) ? o.liqIds : d.liqIds;
+    o.inj = o.inj || {}; o.liq = o.liq || {};
+    o.schema = 2;
+    return o;
+  }
+  /* The untouched v1.5.0 default plan (3 planned 6 h swaps, nothing logged, no liquid data). */
+  function isOldDefaultPlan(st) {
+    return !!st && (st.schema || 1) < 2 && Array.isArray(st.swaps) && st.swaps.length === 3 &&
+      st.swaps.every(function (x, i) { return x && x.planned === OLD_DEFAULT_SWAPS[i] && !swapHasData(x); }) &&
+      !Object.keys(st.liq || {}).some(function (k) { return hasLiqData(st.liq[k]); });
   }
 
   /* ---- schedule ----
@@ -195,29 +223,60 @@
       prev = e.ms;
       e.near = out.injections.filter(function (j) { return Math.abs(j.ms - e.ms) < guard * 1000; }).map(function (j) { return { k: j.k, dt: (e.ms - j.ms) / 1000 }; });
       if (e.near.length && e.type === "swap") out.warnings.push(e.label + " at " + fmtClock(e.ms, true) + " is within " + Math.round(guard / 60) + " min of injection " + e.near.map(function (n) { return "#" + n.k; }).join(", ") + ".");
-      e.firstAfter = null;
-      if (e.type === "swap") { for (var q = 0; q < out.injections.length; q++) if (out.injections[q].ms > e.ms) { e.firstAfter = out.injections[q].k; break; } }
-      if (e.firstAfter) out.defaultEx[e.firstAfter] = e.label;
+      e.firstAfter = null; e.before = null;
+      for (var q = 0; q < out.injections.length; q++) { if (out.injections[q].ms <= e.ms) e.before = out.injections[q].k; else { if (e.type === "swap") e.firstAfter = out.injections[q].k; break; } }
+      e.pinned = !!e.src.pinned;
+      var lh = pnum(st.liqH); e.nominal = e.type === "swap" && lh > 0 ? t0 + (e.idx + 1) * lh * 3600e3 : (e.type === "final" ? tEnd : NaN);
+      if (e.firstAfter && st.exFirst !== false) out.defaultEx[e.firstAfter] = e.label;
     });
     out.events = evs;
     if (out.errors.length) return out;
     var bounds = [t0].concat(evs.map(function (e) { return e.ms; }));
+    out.exPerBlock = []; for (var b2 = 0; b2 < out.nBlocks; b2++) out.exPerBlock.push(0);
+    out.injections.forEach(function (j) { if (out.defaultEx[j.k]) out.exPerBlock[j.block]++; });
     for (var w = 0; w < bounds.length - 1; w++) out.windows.push({ w: w, startMs: bounds[w], endMs: bounds[w + 1], dt: (bounds[w + 1] - bounds[w]) / 1000, endEvent: evs[w] });
     out.ok = true;
     return out;
   }
-  /* Place swaps at the midpoint of the injection gap that contains each liquid-window mark (t0 + m·liqH). */
-  function autoSwaps(st, liqH) {
+  /* Default swaps: for each nominal mark t0 + k·liqH (k = 1 … runH/liqH − 1) take the GC gap that contains the mark
+     (the gap nearest to it) and place the swap at that gap's midpoint, floored to the second. Duplicates are dropped. */
+  function autoSwapsDetail(st, liqH) {
     var s = buildSchedule(Object.assign({}, st, { swaps: [], final: { planned: st.final && st.final.planned || "" } }));
     if (!s.injections.length) return [];
-    liqH = liqH || pnum(st.liqH) || 6; var out = [], marks = Math.floor(s.runS / (liqH * 3600) - 1e-9);
+    liqH = liqH || pnum(st.liqH) || 2; if (!(liqH > 0)) return [];
+    var out = [], seen = {}, marks = Math.floor(s.runS / (liqH * 3600) - 1e-9);
     for (var m = 1; m <= marks; m++) {
       var mark = s.t0 + m * liqH * 3600e3, a = null, b = null;
       s.injections.forEach(function (j) { if (j.ms <= mark) a = j; else if (!b) b = j; });
-      var t = (a && b) ? (a.ms + b.ms) / 2 : mark;
-      out.push(toInputSGT(Math.floor(t / 1000) * 1000));
+      var t = Math.floor(((a && b) ? (a.ms + b.ms) / 2 : mark) / 1000) * 1000, iso = toInputSGT(t);
+      if (seen[iso]) continue; seen[iso] = 1;
+      out.push({ k: m, mark: mark, ms: t, planned: iso, before: a ? a.k : null, after: b ? b.k : null });
     }
     return out;
+  }
+  function autoSwaps(st, liqH) { return autoSwapsDetail(st, liqH).map(function (x) { return x.planned; }); }
+  /* Regenerate the default swaps from liqH, keeping what was entered by hand. Every old swap that carries data
+     (logged actual time, a hand-set planned time, droplet/salt tick, note, or liquid data in the window it closes) is moved to
+     the nearest new slot (by its logged, else planned, time); a hand-set planned time stays pinned. With resetPinned the
+     hand-set planned times are dropped (logged times are still kept). Returns { swaps, liq, lost } or null. */
+  function regenSwaps(st, resetPinned) {
+    var auto = autoSwaps(st); if (!auto.length) return null;
+    var old = st.swaps || [], oldLiq = st.liq || {}, slots = auto.map(blankSwap), liq = {}, used = {}, lost = [];
+    var cand = old.map(function (x, i) {
+      var pin = x.pinned && !resetPinned, t = parseSGT(x.actual); if (!isFinite(t)) t = parseSGT(x.planned);
+      return { x: x, i: i, pin: pin, t: t, data: !!(String(x.actual || "").trim() || pin || x.salt || String(x.note || "").trim() || hasLiqData(oldLiq[i])) };
+    }).filter(function (c) { return c.data && isFinite(c.t); }).sort(function (a, b) { return a.t - b.t; });
+    cand.forEach(function (c) {
+      var best = -1, bd = Infinity;
+      slots.forEach(function (sl, j) { if (used[j]) return; var d = Math.abs(parseSGT(sl.planned) - c.t); if (d < bd) { bd = d; best = j; } });
+      if (best < 0) { lost.push("Swap " + (c.i + 1)); return; }
+      used[best] = 1; var sl = slots[best];
+      sl.actual = c.x.actual || ""; sl.salt = !!c.x.salt; sl.note = c.x.note || "";
+      if (c.pin) { sl.planned = c.x.planned; sl.pinned = true; }
+      if (oldLiq[c.i]) liq[best] = oldLiq[c.i];
+    });
+    if (oldLiq[old.length]) liq[slots.length] = oldLiq[old.length]; /* window closed by the final collection */
+    return { swaps: slots, liq: liq, lost: lost };
   }
   /* Re-anchor: injection #k actually happened at timeStr → new first-injection time. */
   function reanchor(k, timeStr, interval) {
@@ -276,7 +335,8 @@
     for (var b = 0; b < sch.nBlocks; b++) {
       var inc = res.filter(function (r) { return r.block === b && r.included; }), all = res.filter(function (r) { return r.block === b; });
       var s = { b: b, tStart: b * sch.blockS / 3600, tEnd: Math.min((b + 1) * sch.blockS, sch.runS) / 3600, ks: inc.map(function (r) { return r.k; }),
-        kFirst: all.length ? all[0].k : null, kLast: all.length ? all[all.length - 1].k : null, nAll: all.length, n: inc.length, fe: {}, j: {} };
+        kFirst: all.length ? all[0].k : null, kLast: all.length ? all[all.length - 1].k : null, nAll: all.length, n: inc.length, fe: {}, j: {},
+        nEx: all.filter(function (r) { return r.ex; }).length, nExDefault: all.filter(function (r) { return r.exDefault; }).length };
       s.tMid = (s.tStart + s.tEnd) / 2;
       st.gasIds.forEach(function (id) { s.fe[id] = mstat(inc.map(function (r) { return r.fe[id]; })); s.j[id] = mstat(inc.map(function (r) { return r.j[id]; })); });
       s.tot = mstat(inc.map(function (r) { return r.feTot; })); s.carbon = mstat(inc.map(function (r) { return r.feC; }));
@@ -312,8 +372,21 @@
      E drift = (mean E of last block with data − mean E of first block with data)·1000 mV (E_RHE if pH known, else E_corr vs ref);
      spread = (max − min) of included injection E ·1000 mV; ΔFE_H2,b = FE_H2,b − FE_H2,first (pp), flagged when > threshold;
      liquid FE on a block = Σ_w FE_liq,w · overlap(w,b)/block duration (constant |I| ⇒ charge ∝ time); blank if any overlapping window is missing. */
+  /* Block edges for the liquid share: the midpoint (floored to the second) of the GC gap that contains each nominal
+     block boundary t0 + b·block length — the same rule as the default swaps. The gas block then holds exactly the
+     injections between its edges, and with 2 h default swaps each 4 h block takes two whole liquid windows. */
+  function blockEdges(sch) {
+    var e = [sch.t0];
+    for (var b = 1; b < sch.nBlocks; b++) {
+      var B = sch.t0 + b * sch.blockS * 1000, a = null, n = null;
+      sch.injections.forEach(function (j) { if (j.ms <= B) a = j; else if (!n) n = j; });
+      e.push(a && n ? Math.floor((a.ms + n.ms) / 2 / 1000) * 1000 : B);
+    }
+    e.push(sch.tEnd);
+    return e;
+  }
   function overlapW(sch, wins, b) {
-    var bs = sch.t0 + b * sch.blockS * 1000, be = sch.t0 + Math.min((b + 1) * sch.blockS, sch.runS) * 1000, d = be - bs;
+    var E = blockEdges(sch), bs = E[b], be = E[b + 1], d = be - bs;
     return wins.map(function (w) { return { w: w.w, f: Math.max(0, Math.min(be, w.endMs) - Math.max(bs, w.startMs)) / d }; }).filter(function (x) { return x.f > 1e-12; });
   }
   function stabilityCheck(st, sch, res, blocks, wins) {
@@ -331,7 +404,7 @@
       var ov = overlapW(sch, wins, b.b), liq = 0, okL = ov.length > 0;
       ov.forEach(function (x) { var t = wins[x.w].tot; if (isFinite(t)) liq += t * x.f; else okL = false; });
       var lt = okL ? liq : NaN;
-      return { b: b.b, tMid: b.tMid, n: b.n, E: b.Eb.m, dE: isFinite(b.Eb.m) && o.first ? (b.Eb.m - o.first.Eb.m) * 1000 : NaN,
+      return { b: b.b, tMid: b.tMid, n: b.n, nEx: b.nEx, E: b.Eb.m, dE: isFinite(b.Eb.m) && o.first ? (b.Eb.m - o.first.Eb.m) * 1000 : NaN,
         h2: h.m, h2sd: h.sd, dH2: d, flag: isFinite(d) && d > thr, gasC: b.carbon.m, liqTW: lt, ov: ov,
         carbonTot: isFinite(b.carbon.m) && isFinite(lt) ? b.carbon.m + lt : NaN, feTot: isFinite(b.tot.m) && isFinite(lt) ? b.tot.m + lt : NaN };
     });
@@ -480,6 +553,8 @@
     meta("iv", "Injection interval", num(st.interval), "s", "t_k = t_first + (k − 1)·interval", "0.###");
     meta("bl", "Gas block length", num(st.blockH), "h", "block = floor((t_k − t0)/block length)", "0.##");
     meta("rl", "Run length", num(st.runH), "h", "", "0.##");
+    meta("liqH", "Liquid sampling interval", num(st.liqH), "h", "Default swaps: for each nominal mark t0 + k·interval (k = 1 … run/interval − 1), the midpoint of the GC gap containing the mark; final collection at the run end. " + sch.events.filter(function (e) { return e.type === "swap"; }).length + " swaps + final = " + sch.windows.length + " liquid windows.", "0.##");
+    meta("exFirst", "Exclude first injection after each swap", st.exFirst === false ? "No" : "Yes", "", "Default exclusions per gas block: " + (sch.exPerBlock || []).map(function (n, i) { return "B" + (i + 1) + " " + n; }).join(", ") + ". Manual per-injection overrides apply on top.");
     meta("guard", "Swap–injection guard", sch.guard, "s", "Swaps closer than this to an injection are flagged.", "0");
     meta("thr", "H2 FE warning threshold", num(st.h2Thresh), "percentage points", "Flag a block when FE_H2 exceeds the first block with data by more than this.", "0.0");
     gas.concat(liq).forEach(function (p) { meta("n_" + p.id, "n_e " + prodDisplay(p), p.n, "e^-", "Ne = 4C + H − 2O (" + p.formula + "); " + p.phase + " product", "0"); });
@@ -487,9 +562,9 @@
       ["Gas FE", "FE_i (%) = n_i·F·(ppm_i·1e-6)·ṅ_gas / |I| ·100. A blank ppm in an injection with any ppm entered counts as 0 (not detected)."],
       ["Partial j", "j_i (mA cm^-2) = FE_i/100 · |I|/A"],
       ["Potential", "E_corr = E (CI) or E + |I|·Ru_unc (manual);  E_RHE = E_corr + E°ref + slope·pH"],
-      ["Blocks", "Block averages = arithmetic mean and sample SD (n − 1) over included injections. Included = has GC data and not excluded. The first injection after each electrolyte swap is excluded by default. Block formulas reference the rows included at export; re-export from the app after changing exclusions."],
+      ["Blocks", "Block averages = arithmetic mean and sample SD (n − 1) over included injections. Included = has GC data and not excluded. The first injection after each electrolyte swap is excluded by default (setting “Exclude first injection after each swap”; see GC_block_avg “n excluded”). Block formulas reference the rows included at export; re-export from the app after changing exclusions."],
       ["Liquid FE", "FE_i (%) = n_i·F·(c_WE·1e-6·V_WE·1e-3 + c_CE·1e-6·V_CE·1e-3)/Q ·100; Q = |I|·Δt from the actual swap-to-swap times unless a measured Q is entered. c_WE = catholyte, c_CE = anolyte; volumes as measured at each swap."],
-      ["Liquid FE on blocks", "Stability_summary liquid FE per block = Σ_w FE_liq,w × (overlap of window w with the block)/(block duration). Valid because |I| is constant (charge ∝ time); blank if any overlapping window has no liquid data."],
+      ["Liquid FE on blocks", "Stability_summary liquid FE per block = Σ_w FE_liq,w × (overlap of window w with the block)/(block duration). Block edges for this share are the midpoints of the GC gaps containing the nominal block boundaries (same rule as the default swaps), so with 2 h default swaps each 4 h block takes exactly two whole windows. Valid because |I| is constant (charge ∝ time); blank if any overlapping window has no liquid data."],
       ["E drift", "E drift = mean E of the last block with data − mean E of the first block with data (mV). Spread = max − min of included injection E (mV). Uses E_RHE if pH is known, else E_corr vs reference."],
       ["Stability claim", "Under chronopotentiometry a flat E alone does not prove stability: the potentiostat holds the current, so a degrading cathode (flooding, salt precipitation, catalyst restructuring) can keep a near-constant E while selectivity shifts towards H2. The stability claim rests on the E drift together with the H2 FE trend and the carbon-product FE trend (gas + liquid) across blocks, plus the GDE-back observations at each swap."],
       ["E vs t", "E_t holds the potential at each injection (live during the run)" + (dta ? " and the full Gamry .DTA CP trace (" + dta.n + " points, values not formulas)." : "; no Gamry .DTA trace was loaded.")],
@@ -534,7 +609,7 @@
     function sd(col, ks, v) { return ks.length ? Fm("IFERROR(STDEV(" + refs(col, ks) + '),"")', ks.length > 1 ? v : "") : null; }
     var B = {};
     B.b = shB.col("Block", "0", 8); B.mid = shB.col("t_mid block (h)", "0.00", 10); B.s = shB.col("t_start (h)", "0.00", 9); B.e = shB.col("t_end (h)", "0.00", 9);
-    B.kr = shB.col("Injections in block", "@", 12); B.n = shB.col("n included", "0", 9);
+    B.kr = shB.col("Injections in block", "@", 12); B.n = shB.col("n included", "0", 9); B.nx = shB.col("n excluded", "0", 9);
     B.Ec = shB.col("E_corr mean (V vs ref)", "0.000"); B.Ecs = shB.col("E_corr SD (V)", "0.000"); B.Er = shB.col("E_RHE mean (V)", "0.000"); B.Ers = shB.col("E_RHE SD (V)", "0.000");
     B.fe = {}; B.fes = {}; gas.forEach(function (p) { B.fe[p.id] = shB.col("FE " + prodDisplay(p) + " mean (%)", "0.00"); B.fes[p.id] = shB.col("FE " + prodDisplay(p) + " SD (%)", "0.00"); });
     B.tot = shB.col("FE total gas mean (%)", "0.00"); B.tots = shB.col("FE total gas SD (%)", "0.00");
@@ -543,7 +618,7 @@
     blocks.forEach(function (b, i) {
       var n = i + 2, ks = b.ks;
       shB.set(B.b + n, b.b + 1); shB.set(B.s + n, b.tStart); shB.set(B.e + n, b.tEnd); shB.set(B.mid + n, Fm("(" + B.s + n + "+" + B.e + n + ")/2", b.tMid));
-      shB.set(B.kr + n, b.kFirst ? b.kFirst + "–" + b.kLast : ""); shB.set(B.n + n, ks.length ? Fm("COUNT(" + refs(G.tot, ks) + ")", ks.length) : 0);
+      shB.set(B.nx + n, b.nEx); shB.set(B.kr + n, b.kFirst ? b.kFirst + "–" + b.kLast : ""); shB.set(B.n + n, ks.length ? Fm("COUNT(" + refs(G.tot, ks) + ")", ks.length) : 0);
       shB.set(B.Ec + n, avg(G.Ec, ks, b.Ec.m)); shB.set(B.Ecs + n, sd(G.Ec, ks, b.Ec.sd)); shB.set(B.Er + n, avg(G.Er, ks, b.Er.m)); shB.set(B.Ers + n, sd(G.Er, ks, b.Er.sd));
       gas.forEach(function (p) {
         shB.set(B.fe[p.id] + n, avg(G.fe[p.id], ks, b.fe[p.id].m)); shB.set(B.fes[p.id] + n, sd(G.fe[p.id], ks, b.fe[p.id].sd));
@@ -582,7 +657,7 @@
 
     /* ---------- Stability_summary ---------- */
     var S = {};
-    S.b = shS.col("Block", "0", 8); S.mid = shS.col("t_mid block (h)", "0.00", 10); S.n = shS.col("n included", "0", 9);
+    S.b = shS.col("Block", "0", 8); S.mid = shS.col("t_mid block (h)", "0.00", 10); S.n = shS.col("n included", "0", 9); S.nx = shS.col("n excluded", "0", 9);
     var eLab = chk && chk.basis === "RHE" ? "E_RHE" : "E_corr", eUnit = chk && chk.basis === "RHE" ? "V vs RHE" : "V vs ref", eBcol = chk && chk.basis === "RHE" ? B.Er : B.Ec, eGcol = chk && chk.basis === "RHE" ? G.Er : G.Ec;
     S.E = shS.col(eLab + " block mean (" + eUnit + ")", "0.000", 12); S.dE = shS.col("Δ" + eLab + " vs first block (mV)", "0.0", 12);
     var hasH2 = st.gasIds.indexOf("H2") > -1;
@@ -594,7 +669,7 @@
     var firstRow = chk && chk.first ? chk.first.b + 2 : null, lastRow = chk && chk.last ? chk.last.b + 2 : null, h2BaseRow = chk && chk.h2Base != null ? chk.h2Base + 2 : null;
     (chk ? chk.blocks : []).forEach(function (x, i) {
       var n = i + 2;
-      shS.set(S.b + n, x.b + 1); shS.set(S.mid + n, Fm("GC_block_avg!" + B.mid + n, x.tMid)); shS.set(S.n + n, Fm("GC_block_avg!" + B.n + n, x.n));
+      shS.set(S.b + n, x.b + 1); shS.set(S.mid + n, Fm("GC_block_avg!" + B.mid + n, x.tMid)); shS.set(S.n + n, Fm("GC_block_avg!" + B.n + n, x.n)); shS.set(S.nx + n, Fm("GC_block_avg!" + B.nx + n, x.nEx));
       shS.set(S.E + n, Fm('IF(GC_block_avg!' + eBcol + n + '="","",GC_block_avg!' + eBcol + n + ")", isFinite(x.E) ? x.E : ""));
       shS.set(S.dE + n, firstRow ? Fm('IF(OR(' + S.E + n + '="",' + S.E + firstRow + '=""),"",(' + S.E + n + "-" + S.E + firstRow + ")*1000)", isFinite(x.dE) ? x.dE : "") : null);
       if (hasH2) {
@@ -631,10 +706,11 @@
     var C = {};
     C.ev = shC.col("Event", "@", 16); C.i = shC.col("#", "0", 6); C.clk = shC.col("Clock (SGT)", "@", 20); C.ts = shC.col("t (s)", "0", 10); C.th = shC.col("t (h)", "0.000", 9);
     C.b = shC.col("Block", "0", 7); C.dx = shC.col("Excluded by default (1/0)", "0", 11); C.pl = shC.col("Planned (SGT)", "@", 20); C.ac = shC.col("Logged actual (SGT)", "@", 20);
+    C.nom = shC.col("Nominal mark (SGT)", "@", 20); C.ib = shC.col("Injection before #", "0", 10); C.ia = shC.col("Injection after #", "0", 10); C.ix = shC.col("Excluded injection #", "0", 10); C.pin = shC.col("Planned set by hand (1/0)", "0", 10);
     C.w = shC.col("Warning", "@", 34); C.salt = shC.col("Droplets or salt on GDE back", "@", 13); C.note = shC.col("Observation note", "@", 34);
     var rows = [{ ev: "Run start", ms: sch.t0 }];
     sch.injections.forEach(function (j) { rows.push({ ev: "Injection", i: j.k, ms: j.ms, b: j.block + 1, dx: sch.defaultEx[j.k] ? 1 : 0 }); });
-    sch.events.forEach(function (e, i) { rows.push({ ev: e.label, i: e.type === "swap" ? i + 1 : null, ms: e.ms, pl: fmtISO(e.planned), ac: e.logged ? fmtISO(e.actual) : "", w: e.near && e.near.length && e.type === "swap" ? "within " + Math.round(sch.guard / 60) + " min of injection " + e.near.map(function (x) { return "#" + x.k; }).join(", ") : "", salt: e.salt ? "Yes" : "No", note: e.note, ev2: e }); });
+    sch.events.forEach(function (e, i) { rows.push({ ev: e.label, i: e.type === "swap" ? i + 1 : null, ms: e.ms, pl: fmtISO(e.planned), ac: e.logged ? fmtISO(e.actual) : "", w: e.near && e.near.length && e.type === "swap" ? "within " + Math.round(sch.guard / 60) + " min of injection " + e.near.map(function (x) { return "#" + x.k; }).join(", ") : "", salt: e.salt ? "Yes" : "No", note: e.note, ev2: e, nom: isFinite(e.nominal) ? fmtISO(e.nominal) : "", ib: e.before, ia: e.type === "swap" ? e.firstAfter : null, ix: e.type === "swap" && sch.defaultEx[e.firstAfter] ? e.firstAfter : null, pin: e.type === "swap" ? (e.pinned ? 1 : 0) : null }); });
     if (!sch.events.some(function (e) { return e.type === "final" && Math.abs(e.ms - sch.tEnd) < 1; })) rows.push({ ev: "Run end", ms: sch.tEnd });
     rows.sort(function (a, b) { return a.ms - b.ms || (a.ev === "Injection" ? -1 : 1); });
     rows.forEach(function (x, i) {
@@ -642,6 +718,7 @@
       shC.set(C.ev + n, x.ev); shC.set(C.i + n, x.i == null ? null : x.i); shC.set(C.clk + n, fmtISO(x.ms)); shC.set(C.ts + n, Math.round(el * 1000) / 1000); shC.set(C.th + n, Fm(C.ts + n + "/3600", el / 3600));
       shC.set(C.b + n, x.b || null); shC.set(C.dx + n, x.dx == null ? null : x.dx); shC.set(C.pl + n, x.pl || ""); shC.set(C.ac + n, x.ac || ""); shC.set(C.w + n, x.w || "");
       shC.set(C.salt + n, x.salt || ""); shC.set(C.note + n, x.note || "");
+      if (x.ev2) { shC.set(C.nom + n, x.nom); shC.set(C.ib + n, x.ib); shC.set(C.ia + n, x.ia); shC.set(C.ix + n, x.ix); shC.set(C.pin + n, x.pin); }
       if (x.ev !== "Injection") shC.ws.getRow(n).eachCell({ includeEmpty: false }, function (cell) { cell.font = { name: "Calibri", size: 10, bold: true }; });
     });
     shC.finish();
@@ -680,8 +757,8 @@
   var API = { R: R, F: F, PRESETS: PRESETS, PRESET_ORDER: PRESET_ORDER, EREF: EREF, CUSTOM_HEX: CUSTOM_HEX, prodDisplay: prodDisplay, prodSym: prodSym, P: P, isCarbon: isCarbon,
     molarFlow: molarFlow, fe: fe, feLiquid: feLiquid, ruUnc: ruUnc, eCorr: eCorr, nernstSlope: nernstSlope, eRhe: eRhe, pnum: pnum, mstat: mstat,
     parseSGT: parseSGT, toInputSGT: toInputSGT, fmtISO: fmtISO, fmtClock: fmtClock, fmtDur: fmtDur,
-    defaults: defaults, buildSchedule: buildSchedule, autoSwaps: autoSwaps, reanchor: reanchor, cond: cond, eChain: eChain,
-    computeInjections: computeInjections, blockStats: blockStats, liquidWindows: liquidWindows, stabilityCheck: stabilityCheck, overlapW: overlapW, computeAll: computeAll,
+    defaults: defaults, migrate: migrate, isOldDefaultPlan: isOldDefaultPlan, regenSwaps: regenSwaps, autoSwapsDetail: autoSwapsDetail, hasLiqData: hasLiqData, OLD_DEFAULT_SWAPS: OLD_DEFAULT_SWAPS, buildSchedule: buildSchedule, autoSwaps: autoSwaps, reanchor: reanchor, cond: cond, eChain: eChain,
+    computeInjections: computeInjections, blockStats: blockStats, liquidWindows: liquidWindows, stabilityCheck: stabilityCheck, overlapW: overlapW, blockEdges: blockEdges, computeAll: computeAll,
     parseDTA: parseDTA, downsample: downsample, backupJSON: backupJSON, parseBackup: parseBackup, buildWorkbook: buildWorkbook, BACKUP: BACKUP };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.StabCore = API;
 })(typeof window !== "undefined" ? window : this);

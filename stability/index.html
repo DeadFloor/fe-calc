@@ -75,9 +75,11 @@
           <label class="field"><span class="field__label">Run start t₀ (SGT)</span><input class="input" type="datetime-local" step="1" data-s="runStart"></label>
           <label class="field"><span class="field__label">First injection (SGT)</span><input class="input" type="datetime-local" step="1" data-s="firstInj"></label>
           <label class="field"><span class="field__label">Injection interval (s)</span><input class="input" inputmode="decimal" data-s="interval"><span class="field__help">Measured GC cycle; default 1287 s.</span></label>
-          <label class="field"><span class="field__label">Gas block length (h)</span><input class="input" inputmode="decimal" data-s="blockH"></label>
           <label class="field"><span class="field__label">Run length (h)</span><input class="input" inputmode="decimal" data-s="runH"></label>
-          <label class="field"><span class="field__label">Liquid window target (h)</span><input class="input" inputmode="decimal" data-s="liqH"><span class="field__help">Used by “Auto-place swaps”.</span></label>
+          <div class="field"><span class="field__label">Final collection</span><span class="st-static" id="st-final-at">—</span><span class="field__help">At the run end.</span></div>
+          <label class="field"><span class="field__label">Gas block length (h)</span><input class="input" inputmode="decimal" data-s="blockH"></label>
+          <label class="field"><span class="field__label">Liquid sampling interval (h)</span><input class="input" inputmode="decimal" data-s="liqH"><span class="field__help">Default swaps every interval, placed mid-gap; logged swaps are kept when it changes.</span></label>
+          <label class="st-check gc-wide"><input type="checkbox" id="st-exfirst"><span>Exclude first injection after each swap (from its block average)</span></label>
           <div class="field gc-wide st-anchor">
             <span class="field__label">Re-anchor to the actual injection time</span>
             <div class="st-row">
@@ -98,9 +100,9 @@
       <!-- 3 Swaps -->
       <article class="calc-card" id="card-swaps">
         <header class="calc-card__header"><h2 class="calc-card__title">3 · Electrolyte swaps</h2>
-          <p class="calc-card__desc">Liquid windows run swap-to-swap. Keep each swap ≥ 5 min from an injection; the first injection after each swap is excluded from its block by default.</p></header>
+          <p class="calc-card__desc">Liquid samples every <b id="st-liqh-lab">2</b> h: each swap sits mid-gap between two GC injections near its nominal mark, and windows run swap-to-swap. Keep swaps ≥ 5 min from an injection. Changing the interval regenerates the planned swaps but keeps logged times, ticks and notes.</p></header>
         <div class="st-pad">
-          <div class="st-row"><button type="button" class="btn btn--ghost st-grow" id="sw-auto">Auto-place swaps mid-gap</button></div>
+          <div class="st-row"><button type="button" class="btn btn--ghost st-grow" id="sw-auto">Reset planned swaps to defaults</button></div>
           <div id="st-swaps"></div>
         </div>
       </article>

@@ -3,7 +3,7 @@
 (function (root) {
   "use strict";
   var C = root.StabCore, CUR = "fecalc.stability.current.v1", DB = "fecalc-stability", LSRUNS = "fecalc.stability.runs.v1";
-  var S, M, DTA = null, DTAds = null, sel = 1, dirty = false, store = null, blobs = null;
+  var upgraded = false, openSw = {}, S, M, DTA = null, DTAds = null, sel = 1, dirty = false, store = null, blobs = null;
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function sig(x, s) { if (x == null || !isFinite(x)) return "—"; if (x === 0) return "0"; var a = Math.abs(x), d = Math.max(0, (s || 3) - 1 - Math.floor(Math.log10(a))); return x.toFixed(Math.min(d, 4)); }
@@ -41,7 +41,15 @@
   /* ---------- state ---------- */
   function load() {
     var d = C.defaults();
-    try { var s = JSON.parse(localStorage.getItem(CUR)); if (s && s.schema === 1) { Object.keys(d).forEach(function (k) { if (s[k] == null) s[k] = d[k]; }); return s; } } catch (e) {}
+    try {
+      var s = JSON.parse(localStorage.getItem(CUR));
+      if (s && s.swaps) {
+        if (C.isOldDefaultPlan(s)) { /* untouched v1.5.0 6 h plan → new 2 h default swaps, other inputs kept */
+          var m = C.migrate(s); m.liqH = d.liqH; var r = C.regenSwaps(m); if (r) { m.swaps = r.swaps; m.liq = r.liq; } upgraded = true; return m;
+        }
+        return C.migrate(s);
+      }
+    } catch (e) {}
     return d;
   }
   function persist() { try { localStorage.setItem(CUR, JSON.stringify(S)); } catch (e) {} }
@@ -67,17 +75,20 @@
     document.querySelector(".st-ci-note").hidden = S.irMode === "manual";
     document.querySelector(".st-e0").hidden = S.eref !== "custom";
     document.querySelectorAll("[data-seg]").forEach(function (g) { var k = g.getAttribute("data-seg"); g.querySelectorAll(".seg__btn").forEach(function (b) { b.classList.toggle("is-active", b.dataset.v === S[k]); b.setAttribute("aria-checked", b.dataset.v === S[k]); }); });
+    $("st-exfirst").checked = S.exFirst !== false;
+    $("st-liqh-lab").textContent = S.liqH || "—";
+    $("st-final-at").textContent = M.sch.events.length ? C.fmtClock(M.sch.events[M.sch.events.length - 1].ms) : "—";
     $("st-cond").innerHTML = "|j| = " + sig(c.jtot, 4) + " mA cm⁻² · ṅ<sub>gas</sub> = " + (isFinite(c.ndot) ? c.ndot.toExponential(4) : "—") + " mol s⁻¹ · E basis: " + (c.basis === "RHE" ? "E<sub>RHE</sub>" : "E<sub>corr</sub> vs ref (enter pH for RHE)") + (c.okGas ? "" : ' · <b class="st-warn-t">enter |I| and flow to compute FE</b>');
   }
   function renderBlocksTable() {
     if (!M.sch.ok) { $("st-blocks").innerHTML = ""; return; }
     var rows = M.blocks.map(function (b) {
       var a = M.sch.injections.filter(function (j) { return j.block === b.b; });
-      return "<tr><td>" + (b.b + 1) + "</td><td>" + (a.length ? a[0].k + "–" + a[a.length - 1].k : "—") + "</td><td>" + (a.length ? C.fmtClock(a[0].ms, true) : "—") + "</td><td>" + (a.length ? C.fmtClock(a[a.length - 1].ms, true) : "—") + "</td></tr>";
+      return "<tr><td>" + (b.b + 1) + "</td><td>" + (a.length ? a[0].k + "–" + a[a.length - 1].k : "—") + "</td><td>" + (a.length ? C.fmtClock(a[0].ms, true) : "—") + "</td><td>" + (a.length ? C.fmtClock(a[a.length - 1].ms, true) : "—") + "</td><td>" + b.nEx + "</td></tr>";
     }).join("");
     var last = M.sch.injections[M.sch.injections.length - 1];
-    $("st-blocks").innerHTML = '<table class="st-table"><thead><tr><th>Block</th><th>Inj.</th><th>First</th><th>Last</th></tr></thead><tbody>' + rows + "</tbody></table>" +
-      '<p class="gc-hint">' + M.sch.injections.length + " injections · last #" + (last ? last.k + " at " + C.fmtClock(last.ms) : "—") + " · run ends " + C.fmtClock(M.sch.tEnd) + "</p>";
+    $("st-blocks").innerHTML = '<table class="st-table"><thead><tr><th>Block</th><th>Inj.</th><th>First</th><th>Last</th><th>Excl.</th></tr></thead><tbody>' + rows + "</tbody></table>" +
+      '<p class="gc-hint">' + M.sch.injections.length + " injections · " + M.blocks.reduce(function (a, b) { return a + b.nEx; }, 0) + " excluded (" + (S.exFirst === false ? "first-after-swap exclusion off" : "first after each swap") + ", plus any manual) · " + M.sch.windows.length + " liquid windows · last #" + (last ? last.k + " at " + C.fmtClock(last.ms) : "—") + " · run ends " + C.fmtClock(M.sch.tEnd) + "</p>";
   }
   function renderScheduleList() {
     if (!M.sch.ok) { $("st-schedule").innerHTML = ""; return; }
@@ -92,17 +103,18 @@
 
   /* ---------- swaps ---------- */
   function swapSrc(i) { return i < S.swaps.length ? S.swaps[i] : S.final; }
+  function nextPendingSwap() { var t = nowMs(), k = -1; if (M && M.sch.ok) M.sch.events.some(function (e, i) { if (!e.logged && e.ms > t - 1800e3) { k = i; return true; } return false; }); return k; } /* unlogged swap due within the last 30 min, else the next one */
   function renderSwaps() {
-    var n = S.swaps.length + 1, h = "";
+    var n = S.swaps.length + 1, h = "", nxt = nextPendingSwap();
     for (var i = 0; i < n; i++) {
-      var s = swapSrc(i), fin = i === S.swaps.length, lab = fin ? "Final collection" : "Swap " + (i + 1);
-      h += '<section class="st-swap" data-sw="' + i + '"><h3 class="st-swap__h">' + lab + ' <span class="st-swap__st" id="sw-st-' + i + '"></span></h3>' +
+      var s = swapSrc(i), fin = i === S.swaps.length, lab = fin ? "Final collection" : "Swap " + (i + 1), open = openSw[i] != null ? openSw[i] : i === nxt;
+      h += '<details class="st-swap" data-sw="' + i + '"' + (open ? " open" : "") + '><summary class="st-win__sum"><span class="st-swap__h">' + lab + '</span> <span class="st-fe-out" id="sw-sum-' + i + '"></span><span class="st-swap__st" id="sw-st-' + i + '"></span></summary>' +
         '<div class="st-grid2"><label class="field"><span class="field__label">Planned (SGT)</span><input class="input" type="datetime-local" step="1" data-swf="planned" value="' + esc(s.planned) + '"></label>' +
         '<label class="field"><span class="field__label">Logged actual (SGT)</span><input class="input" type="datetime-local" step="1" data-swf="actual" value="' + esc(s.actual) + '"></label></div>' +
         '<div class="st-row"><button type="button" class="btn btn--cta st-grow" data-swact="now">Log ' + (fin ? "collection" : "swap") + ' now</button><button type="button" class="btn btn--ghost" data-swact="clear">Clear</button></div>' +
         '<p class="gc-hint" id="sw-info-' + i + '"></p>' +
         '<label class="st-check"><input type="checkbox" data-swf="salt"' + (s.salt ? " checked" : "") + '><span>Droplets or salt seen on the back of the GDE</span></label>' +
-        '<label class="field"><span class="field__label">Observation note</span><input class="input" data-swf="note" autocomplete="off" value="' + esc(s.note) + '" placeholder="e.g. back dry; electrolyte level"></label></section>';
+        '<label class="field"><span class="field__label">Observation note</span><input class="input" data-swf="note" autocomplete="off" value="' + esc(s.note) + '" placeholder="e.g. back dry; electrolyte level"></label></details>';
     }
     $("st-swaps").innerHTML = h;
   }
@@ -112,11 +124,15 @@
       var w = M.sch.windows[i], t = [];
       t.push("Using " + (e.logged ? "logged" : "planned") + " time " + C.fmtClock(e.ms));
       if (w) t.push("window " + (i + 1) + ": " + (w.dt / 3600).toFixed(2) + " h");
-      if (e.firstAfter) t.push("injection #" + e.firstAfter + " excluded by default");
+      if (e.type === "swap" && isFinite(e.nominal)) t.push("nominal " + C.fmtClock(e.nominal, true) + (e.pinned ? " (planned time set by hand)" : ""));
+      if (e.before && e.type === "swap") t.push("between injections #" + e.before + " and #" + (e.firstAfter || "—"));
+      if (e.firstAfter) t.push(M.sch.defaultEx[e.firstAfter] ? "injection #" + e.firstAfter + " excluded by default" : "first injection after: #" + e.firstAfter + " (not excluded)");
       if (e.near && e.near.length && e.type === "swap") t.push("⚠ within " + Math.round(M.sch.guard / 60) + " min of injection " + e.near.map(function (n) { return "#" + n.k + " (" + Math.round(Math.abs(n.dt)) + " s)"; }).join(", "));
       info.textContent = t.join(" · ");
       info.classList.toggle("st-warn-t", !!(e.near && e.near.length && e.type === "swap"));
-      stt.textContent = e.logged ? "logged" : "planned"; stt.className = "st-swap__st" + (e.logged ? " is-logged" : "");
+      var warnNear = !!(e.near && e.near.length && e.type === "swap");
+      stt.textContent = (e.logged ? "logged" : "planned") + (warnNear ? " · ⚠ < 5 min" : "") + (e.salt ? " · droplets/salt" : ""); stt.className = "st-swap__st" + (e.logged ? " is-logged" : "") + (warnNear || e.salt ? " is-warn" : "");
+      var sm = $("sw-sum-" + i); if (sm) sm.textContent = C.fmtClock(e.ms, true);
     });
   }
 
@@ -166,7 +182,7 @@
   /* ---------- blocks ---------- */
   function renderBlockCards() {
     $("st-blockcards").innerHTML = M.blocks.map(function (b) {
-      return '<section class="st-bcard"><h3>Block ' + (b.b + 1) + ' <span>' + b.tStart.toFixed(0) + "–" + b.tEnd.toFixed(0) + " h · n = " + b.n + "</span></h3>" +
+      return '<section class="st-bcard"><h3>Block ' + (b.b + 1) + ' <span>' + b.tStart.toFixed(0) + "–" + b.tEnd.toFixed(0) + " h · n = " + b.n + " · " + b.nEx + " excluded</span></h3>" +
         S.gasIds.map(function (id) { var p = C.P(id); return '<p class="st-kv"><span><i class="st-sw" style="background:' + p.hex + '"></i>' + esc(pn(p)) + "</span><b>" + pm(b.fe[id]) + " %</b></p>"; }).join("") +
         '<p class="st-kv st-kv--tot"><span>Σ gas FE</span><b>' + pm(b.tot) + ' %</b></p><p class="st-kv"><span>Gas carbon products</span><b>' + pm(b.carbon) + ' %</b></p>' +
         '<p class="st-kv"><span>E (' + (M.c.basis === "RHE" ? "V vs RHE" : "V vs ref") + ")</span><b>" + pm(b.Eb, 3) + "</b></p></section>";
@@ -283,7 +299,7 @@
     document.querySelectorAll("[data-s]").forEach(function (e) { var k = e.getAttribute("data-s"); if (document.activeElement !== e) e.value = S[k] == null ? "" : S[k]; });
   }
   function renderAll() {
-    syncInputs(); renderSwaps(); renderProdPick(); M = C.computeAll(S, DTA); renderInjSelect(); renderInjEditor(); renderWindows(); compute();
+    M = C.computeAll(S, DTA); syncInputs(); renderSwaps(); renderProdPick(); renderInjSelect(); renderInjEditor(); renderWindows(); compute();
   }
 
   /* ---------- DTA ---------- */
@@ -335,12 +351,24 @@
   function runAct(id, a) {
     store.all().then(function (list) {
       var r = list.filter(function (x) { return x.id === id; })[0]; if (!r) return;
-      if (a === "open") { if (dirty && !confirm("Replace the current unsaved inputs with “" + r.name + "”?")) return; S = Object.assign(C.defaults(), JSON.parse(JSON.stringify(r.state))); persist(); setDirty(false); renderAll(); closeDlg(); toast("Opened " + r.name); }
+      if (a === "open") { if (dirty && !confirm("Replace the current unsaved inputs with “" + r.name + "”?")) return; S = C.migrate(JSON.parse(JSON.stringify(r.state))); openSw = {}; openWins = {}; persist(); setDirty(false); renderAll(); closeDlg(); toast("Opened " + r.name); }
       else if (a === "json") dl(new Blob([C.backupJSON([r], root.APP_VERSION)], { type: "application/json" }), "stability-run_" + r.id.slice(-8) + ".json");
       else if (a === "del" && confirm("Delete “" + r.name + "” from this device? This cannot be undone.")) store.del(id).then(renderRuns).then(function () { toast("Deleted"); });
     });
   }
   function closeDlg() { var d = $("st-runs-dlg"); if (d.close) d.close(); else d.removeAttribute("open"); }
+
+  /* ---------- default swaps from the liquid sampling interval ---------- */
+  function regen(resetPinned, why) {
+    var r = C.regenSwaps(S, resetPinned);
+    if (!r) { toast("Fix the schedule first (swaps not regenerated)."); return false; }
+    if (r.lost.length && !confirm("The new interval has fewer swaps than the ones you annotated. " + r.lost.join(", ") + " would lose their logged time/notes. Continue?")) { toast("Swaps kept as they were."); return false; }
+    S.swaps = r.swaps; S.liq = r.liq;
+    if (!S.final.pinned) S.final.planned = C.toInputSGT(C.parseSGT(S.runStart) + C.pnum(S.runH) * 3600e3);
+    openSw = {}; persist(); setDirty(true); renderAll();
+    if (why) toast(why + ": " + S.swaps.length + " swaps + final collection (" + (S.swaps.length + 1) + " liquid windows).");
+    return true;
+  }
 
   /* ---------- events ---------- */
   function bind() {
@@ -348,7 +376,7 @@
       var t = e.target, k;
       if ((k = t.getAttribute("data-s"))) { S[k] = t.value; if (k === "eref") { var r = C.EREF[t.value]; if (r && r.E0 != null) S.E0 = String(r.E0); } var structural = /^(runStart|firstInj|interval|blockH|runH)$/.test(k); persist(); setDirty(true); if (structural) { M = C.computeAll(S, DTA); renderInjSelect(); renderInjEditor(); renderWindows(); } compute(); return; }
       var sw = t.closest("[data-sw]");
-      if (sw && t.getAttribute("data-swf")) { var src = swapSrc(+sw.getAttribute("data-sw")), f = t.getAttribute("data-swf"); src[f] = f === "salt" ? t.checked : t.value; persist(); setDirty(true); if (f === "planned" || f === "actual") { M = C.computeAll(S, DTA); renderWindows(); renderInjEditor(); } compute(); return; }
+      if (sw && t.getAttribute("data-swf")) { var src = swapSrc(+sw.getAttribute("data-sw")), f = t.getAttribute("data-swf"); src[f] = f === "salt" ? t.checked : t.value; if (f === "planned") src.pinned = true; persist(); setDirty(true); if (f === "planned" || f === "actual") { M = C.computeAll(S, DTA); renderWindows(); renderInjEditor(); } compute(); return; }
       if (t.getAttribute("data-inj") === "E") { (S.inj[sel] = S.inj[sel] || { ppm: {} }).E = t.value; changed(); return; }
       if ((k = t.getAttribute("data-ppm"))) { var rec = S.inj[sel] = S.inj[sel] || { ppm: {} }; rec.ppm = rec.ppm || {}; rec.ppm[k] = t.value; changed(); return; }
       if (t.id === "ij-ex") { var r2 = S.inj[sel] = S.inj[sel] || { ppm: {} }; r2.ex = t.checked; changed(); renderInjEditor(); renderInjOut(); return; }
@@ -360,7 +388,10 @@
       if ((k = t.getAttribute("data-prod"))) { var key = k === "gas" ? "gasIds" : "liqIds", ids = []; document.querySelectorAll('[data-prod="' + k + '"]:checked').forEach(function (c) { ids.push(c.value); });
         S[key] = C.PRESET_ORDER.filter(function (id) { return ids.indexOf(id) > -1; }); persist(); setDirty(true); M = C.computeAll(S, DTA); renderInjEditor(); renderWindows(); compute(); }
     });
-    document.addEventListener("change", function (e) { if (e.target.type === "checkbox" && e.target.closest("[data-sw]")) e.target.dispatchEvent(new Event("input", { bubbles: true })); });
+    document.addEventListener("change", function (e) {
+      var k0 = e.target.getAttribute && e.target.getAttribute("data-s");
+      if (k0 && /^(liqH|runStart|firstInj|interval|runH)$/.test(k0)) regen(false, k0 === "liqH" ? "Liquid sampling every " + S.liqH + " h" : "Schedule changed");
+      if (e.target.id === "st-exfirst") { S.exFirst = e.target.checked; changed(); renderInjEditor(); renderInjOut(); } if (e.target.type === "checkbox" && e.target.closest("[data-sw]")) e.target.dispatchEvent(new Event("input", { bubbles: true })); });
     document.addEventListener("click", function (e) {
       var b = e.target.closest("button, tr[data-goto]"); if (!b) return;
       var seg = b.closest("[data-seg]");
@@ -379,19 +410,17 @@
         case "ij-now": sel = currentInj(); renderInjSelect(); renderInjEditor(); compute(); break;
         case "ij-ex-reset": if (S.inj[sel]) delete S.inj[sel].ex; changed(); renderInjEditor(); renderInjOut(); break;
         case "an-now": $("an-t").value = C.toInputSGT(Math.floor(nowMs() / 1000) * 1000); break;
-        case "an-apply": var v = C.reanchor($("an-k").value, $("an-t").value, S.interval); if (!v) { toast("Enter an injection number and a valid time."); break; } S.firstInj = v; persist(); setDirty(true); syncInputs(); M = C.computeAll(S, DTA); renderInjSelect(); renderInjEditor(); renderWindows(); compute(); toast("First injection re-anchored to " + C.fmtClock(C.parseSGT(v))); break;
-        case "sw-auto": var a = C.autoSwaps(S); if (!a.length) { toast("Fix the schedule first."); break; } if (!confirm("Set the planned swap times to " + a.map(function (x) { return C.fmtClock(C.parseSGT(x), true); }).join(", ") + "? Logged times are kept.")) break;
-          while (S.swaps.length < a.length) S.swaps.push({ planned: "", actual: "", salt: false, note: "" }); S.swaps.length = a.length; a.forEach(function (x, k) { S.swaps[k].planned = x; }); S.final.planned = C.toInputSGT(C.parseSGT(S.runStart) + C.pnum(S.runH) * 3600e3);
-          persist(); setDirty(true); renderAll(); break;
+        case "an-apply": var v = C.reanchor($("an-k").value, $("an-t").value, S.interval); if (!v) { toast("Enter an injection number and a valid time."); break; } S.firstInj = v; persist(); setDirty(true); syncInputs(); regen(false); toast("First injection re-anchored to " + C.fmtClock(C.parseSGT(v)) + "; planned swaps moved mid-gap (logged kept)."); break;
+        case "sw-auto": if (!confirm("Reset all planned swap times to the defaults for " + S.liqH + " h sampling? Logged times, ticks and notes are kept.")) break; regen(true, "Planned swaps reset"); break;
         case "dta-clear": setDTA(null); if (blobs) blobs.del("dta").catch(function () {}); break;
         case "st-export": exportXlsx(); break;
         case "st-save": saveRun(); break;
         case "st-open": renderRuns().then(function () { var d = $("st-runs-dlg"); if (d.showModal) d.showModal(); else d.setAttribute("open", ""); }); break;
         case "st-backup": store.all().then(function (l) { dl(new Blob([C.backupJSON(l, root.APP_VERSION)], { type: "application/json" }), "stability-backup_" + stamp() + ".json"); }); break;
-        case "st-new": if (!confirm("Clear all inputs and start a new run? Save first if you want to keep this one.")) break; S = C.defaults(); sel = 1; persist(); setDirty(false); setDTA(null, true); if (blobs) blobs.del("dta").catch(function () {}); renderAll(); break;
+        case "st-new": if (!confirm("Clear all inputs and start a new run? Save first if you want to keep this one.")) break; S = C.defaults(); sel = 1; openSw = {}; openWins = {}; persist(); setDirty(false); setDTA(null, true); if (blobs) blobs.del("dta").catch(function () {}); renderAll(); break;
       }
     });
-    document.addEventListener("toggle", function (e) { var d = e.target; if (d.matches && d.matches("details[data-win]")) openWins[+d.getAttribute("data-win")] = d.open; }, true);
+    document.addEventListener("toggle", function (e) { var d = e.target; if (d.matches && d.matches("details[data-win]")) openWins[+d.getAttribute("data-win")] = d.open; if (d.matches && d.matches("details[data-sw]")) openSw[+d.getAttribute("data-sw")] = d.open; }, true);
     $("ij-sel").addEventListener("change", function (e) { sel = +e.target.value; renderInjEditor(); compute(); });
     $("dta-file").addEventListener("change", function (e) {
       var f = e.target.files[0]; if (!f) return; var rd = new FileReader();
@@ -410,6 +439,7 @@
     $("st-eref").innerHTML = Object.keys(C.EREF).map(function (k) { return '<option value="' + k + '">' + esc(C.EREF[k].label) + "</option>"; }).join("");
     bind(); M = C.computeAll(S, DTA); sel = currentInj(); renderAll();
     setInterval(tick, 1000);
+    if (upgraded) { persist(); setTimeout(function () { toast("Updated to 2 h liquid sampling: " + S.swaps.length + " swaps + final collection."); }, 300); }
     openStores().then(function () { if (blobs) return blobs.get("dta").then(function (d) { if (d && d.n) setDTA(d); }); }).catch(function () {});
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     root.StabUI = { state: function () { return S; }, model: function () { return M; }, exportXlsx: exportXlsx, setDTA: setDTA, saveRun: saveRun, runs: function () { return store.all(); }, select: function (k) { sel = k; renderInjSelect(); renderInjEditor(); compute(); }, renderAll: renderAll, load: function (st) { S = st; persist(); renderAll(); } };

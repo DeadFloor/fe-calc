@@ -120,3 +120,7 @@ html, body { overflow-x: hidden; }
 details[open] > .st-win__sum::before { content: "▾"; }
 .st-win__h { flex-basis: 100%; }
 @media (min-width: 900px) { #st-windows { grid-template-columns: 1fr 1fr; align-items: start; } }
+.st-static { display: flex; align-items: center; min-height: 48px; padding: 0 12px; border-radius: var(--radius-md); background: var(--color-bg-muted); font-family: var(--font-mono); font-size: 14px; color: var(--color-navy); }
+.st-swap__st.is-warn { background: var(--color-warning-bg); color: var(--color-warning-ink); }
+details.st-swap { display: block; }
+details.st-swap[open] > *:not(summary) { margin-top: 8px; }

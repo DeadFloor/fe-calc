@@ -169,7 +169,7 @@ Files: `manifest.webmanifest`, `sw.js`, `pwa.js`, `version.js`, `icons/`.
 - **Downloads:** on touch devices or in the installed app, exports use the Web Share API with files (Save to Files / Drive / email);
   otherwise a normal download is used.
 
-## Stability test page (v1.5.0) — `stability/`
+## Stability test page (v1.5.1) — `stability/`
 Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/index.html` (+ `stability.css`, `stability.js`,
 `stability-core.js`). Linked from the main footer. Reuses `design-tokens.css`, `styles.css`, `version.js`, `pwa.js`
 (now accepts `data-sw` / `data-scope` on its script tag) and `vendor/exceljs.min.js`. All clock times are Singapore time (UTC+8).
@@ -177,9 +177,21 @@ Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/i
 - **Schedule:** t_k = t_first + (k − 1)·interval (default 1287 s, editable; re-anchor to the actual time of injection #k);
   block = floor((t_k − t0)/block length). Defaults (t0 Thu 26 Nov 2026 10:00, first injection 10:15, 4 h blocks, 24 h):
   67 injections, blocks 1–11, 12–22, 23–33, 34–45, 46–56, 57–67, last Fri 09:50:42.
-- **Swaps:** default Thu 16:08:55, Thu 21:52:07, Fri 03:56:46 (mid-gap; "Auto-place swaps" recomputes them), final collection Fri 10:00.
-  Each has planned/logged times, "Log swap now", a ≥ 5 min injection guard, and a "droplets or salt on the back of the GDE" checkbox + note.
-  The first injection after each swap is excluded by default (18, 34, 51 with the defaults).
+- **Liquid sampling (v1.5.1):** "Liquid sampling interval (h)" (default 2 h, next to the gas block length). Default swaps: for each
+  nominal mark t0 + k·interval (k = 1 … run/interval − 1) the swap goes at the midpoint of the GC gap nearest the mark; the final
+  collection stays at the run end (Fri 10:00). Defaults give 11 swaps + final = 12 liquid windows: Thu 11:51:31, 14:00:13, 16:08:55,
+  17:56:10, 20:04:52, 21:52:07, Fri 00:00:49, 02:09:31, 03:56:46, 06:05:28, 07:52:43 (each 643 s from the nearest injection).
+  Changing the interval, run start, first injection, injection interval or run length regenerates the planned swaps; logged times,
+  hand-set planned times, GDE checks/notes and liquid entries are carried to the nearest new slot (you are asked before anything
+  would be dropped). "Reset planned swaps to defaults" also clears hand-set planned times. Each swap has planned/logged times,
+  "Log swap now", a ≥ 5 min injection guard (warning) and a "droplets or salt on the back of the GDE" checkbox + note.
+- **Exclusions:** "Exclude first injection after each swap" (default on) excludes injections 6, 12, 18, 23, 29, 34, 40, 46, 51, 57, 62
+  from the block averages; per block 1, 2, 2, 2, 2, 2 (shown in the block table, `GC_block_avg` and `Stability_summary`).
+  Per-injection toggles override it.
+- **Liquid on blocks:** for the time-weighted liquid share, block edges are the midpoints of the GC gaps containing the nominal
+  block boundaries (same rule as the swaps), so with default 2 h swaps each 4 h block takes exactly two whole windows.
+- **Old records:** v1.5.0 records (schema 1, 6 h swaps) load unchanged with liquid interval 6 h; an untouched v1.5.0 default plan
+  (no logged swaps or liquid data) is upgraded to the 2 h plan with a toast.
 - **Maths:** gas FE, partial j, iR (CI/manual) and E_RHE as in the GC tab; block mean ± sample SD over included injections;
   liquid FE per window = n·F·(c_WE·V_WE + c_CE·V_CE)/Q with Q = |I|·Δt (actual swap times) or a measured Q.
 - **Stability check:** E drift (last − first block mean, mV), E spread (max − min), H₂ FE per block vs block 1 with an editable
@@ -187,6 +199,6 @@ Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/i
 - **Gamry .DTA:** parses the `CURVE…<TAB>TABLE` table (T, Vf, Im); shown downsampled, exported in full; T = seconds from t0.
 - **Storage:** current inputs autosave to localStorage; "Save run" adds a new record to IndexedDB (`fecalc-stability`, localStorage fallback);
   the .DTA trace is kept in IndexedDB only; backup/restore as .json.
-- **Export:** sheets `E_t`, `GC_injections`, `GC_block_avg`, `Liquid_windows`, `Stability_summary`, `Schedule`, `Meta_notes`;
+- **Export:** sheets `E_t`, `GC_injections`, `GC_block_avg`, `Liquid_windows` (one row per window), `Stability_summary`, `Schedule` (injections, swaps with nominal mark, injections either side and excluded injection), `Meta_notes`;
   flat, one header row with units, no merges, header frozen, live formulas with cached results.
 - **Tests:** `node test-stability.js`; `node make-sample-stability.js` writes `sample-stability-export.xlsx` (labelled example data).
