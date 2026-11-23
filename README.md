@@ -169,7 +169,7 @@ Files: `manifest.webmanifest`, `sw.js`, `pwa.js`, `version.js`, `icons/`.
 - **Downloads:** on touch devices or in the installed app, exports use the Web Share API with files (Save to Files / Drive / email);
   otherwise a normal download is used.
 
-## Stability test page (v1.6.0) — `stability/`
+## Stability test page (v1.6.2) — `stability/`
 Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/index.html` (+ `stability.css`, `stability.js`,
 `stability-core.js`). Linked from the main footer. Reuses `design-tokens.css`, `styles.css`, `version.js`, `pwa.js`
 (now accepts `data-sw` / `data-scope` on its script tag) and `vendor/exceljs.min.js`. All clock times are Singapore time (UTC+8).
@@ -177,6 +177,13 @@ Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/i
 - **Schedule:** t_k = t_first + (k − 1)·interval (default 1287 s, editable; re-anchor to the actual time of injection #k);
   block = floor((t_k − t0)/block length). Defaults (t0 Thu 26 Nov 2026 10:00, first injection 10:15, 4 h blocks, 24 h):
   67 injections, blocks 1–11, 12–22, 23–33, 34–45, 46–56, 57–67, last Fri 09:50:42.
+- **v1.6.1/1.6.2:** default run Mon 23 Nov 2026 10:00 → Tue 24 Nov 10:00 SGT (same relative schedule; an unlogged autosave on the old
+  Thu 26 Nov default moves automatically); "Run start t₀" card at the top (picker + "Set run start to now"; the first injection keeps its
+  offset). "Exclude first GC injection of the run (#1)" (default on; pre-1.6.1 records off). Per sample: elapsed seconds from t₀
+  (planned and logged) and "Cumulative charge from start, Q (C)" (|Q|, overrides |I|·Δt; interval = Q_k − Q_k−1); export columns
+  elapsed_s planned/logged/used and Q_cum measured/used. iR mode None / Post-correct (Ru) / Current interrupt (CI). All 24 gas and
+  16 liquid products of the main calculator (up to C6) tracked; Ne computed from the formula (4C + H − 2O); blank = not measured
+  (stays blank, totals sum entered products); phone view folds the uncommon ones under "Show all … products".
 - **Liquid mode (v1.6.0):** "Sample (electrolyte stays)" — default for new runs — or "Swap electrolyte" (v1.5.x behaviour; older
   records keep it). Sampling: a liquid sample (default 1 mL, per chamber) for headspace GC at each sample time; chambers sampled
   both (default) / catholyte (WE) only / anolyte (CE) only, each with its own V0 (default 18 mL) and v_s; optional "withdrawn volume

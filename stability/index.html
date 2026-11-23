@@ -66,9 +66,9 @@
           <label class="field st-e0"><span class="field__label">E°ref vs SHE (V)</span><input class="input" inputmode="decimal" data-s="E0"></label>
           <div class="field"><span class="field__label">Nernst slope</span>
             <div class="seg" role="radiogroup" data-seg="slopeMode"><button type="button" class="seg__btn" data-v="0591">0.0591 V</button><button type="button" class="seg__btn" data-v="nernst">2.303 RT/F</button></div></div>
-          <div class="field gc-wide"><span class="field__label">iR compensation</span>
-            <div class="seg" role="radiogroup" data-seg="irMode"><button type="button" class="seg__btn" data-v="ci">Current interrupt (CI)</button><button type="button" class="seg__btn" data-v="manual">Manual Ru</button></div>
-            <span class="field__help st-ci-note">CI: compensated in real time, E<sub>corr</sub> = E.</span></div>
+          <div class="field gc-wide"><span class="field__label">iR compensation (chronopotentiometry)</span>
+            <div class="seg st-seg3" role="radiogroup" data-seg="irMode"><button type="button" class="seg__btn" data-v="none">None</button><button type="button" class="seg__btn" data-v="manual">Post-correct (Ru)</button><button type="button" class="seg__btn" data-v="ci">Current interrupt (CI)</button></div>
+            <span class="field__help st-ci-note" id="st-ir-note"></span></div>
           <label class="field st-ir-manual"><span class="field__label">Ru (Ω)</span><input class="input" inputmode="decimal" data-s="Ru" placeholder="e.g. 3.2"></label>
           <label class="field st-ir-manual"><span class="field__label">% compensated during run</span><input class="input" inputmode="decimal" data-s="fComp"><span class="field__help">E<sub>corr</sub> = E + |I|·Ru·(1 − f).</span></label>
           <p class="gc-wide gc-hint" id="st-cond"></p>
@@ -134,7 +134,7 @@
       <!-- 4 Injections -->
       <article class="calc-card" id="card-inj">
         <header class="calc-card__header"><h2 class="calc-card__title">4 · GC injections</h2>
-          <p class="calc-card__desc">Enter E (V vs reference) and ppm at each injection. A blank ppm in an injection with data counts as 0 (not detected).</p></header>
+          <p class="calc-card__desc">Enter E (V vs reference) and ppm at each injection. Every gas product up to C₆ is listed; leave blank if not measured (stays blank), enter 0 if not detected.</p></header>
         <div class="st-pad">
           <details class="st-fold"><summary>Products tracked</summary><div id="st-prodpick"></div></details>
           <div class="st-row st-injnav">

@@ -108,7 +108,15 @@
 
   /* ---- helpers ---- */
   function pnum(v) { if (v === "" || v == null) return NaN; return parseFloat(String(v).replace(",", ".")); }
-  function P(id) { var p = PRESETS[id]; return p ? { id: id, name: p.name, label: p.label, formula: p.formula, n: p.n, phase: p.phase, detector: p.detector, hex: p.hex } : null; }
+  /* v1.6.2: electron number computed from the molecular formula of the neutral product formed from CO2:
+     Ne = 4·C + H − 2·O (H2 2, CO 2, HCOOH 2, CnH2n+2 6n+2, CnH2n 6n). test-stability.js checks every product against app.js. */
+  function neFromFormula(f) {
+    var cnt = { C: 0, H: 0, O: 0 }, re = /([A-Z][a-z]?)(\d*)/g, m;
+    while ((m = re.exec(String(f || "")))) { if (!m[1]) break; if (cnt[m[1]] == null) return NaN; cnt[m[1]] += m[2] ? +m[2] : 1; }
+    return 4 * cnt.C + cnt.H - 2 * cnt.O;
+  }
+  function nE(id) { var p = PRESETS[id]; return p ? neFromFormula(p.formula) : NaN; }
+  function P(id) { var p = PRESETS[id]; return p ? { id: id, name: p.name, label: p.label, formula: p.formula, n: neFromFormula(p.formula), phase: p.phase, detector: p.detector, hex: p.hex } : null; }
   function isCarbon(id) { var p = PRESETS[id]; return !!p && /C/.test(p.formula); }
   function mstat(a) {
     a = a.filter(isFinite); var n = a.length, m = 0, s = 0;
@@ -140,15 +148,16 @@
   }
 
   /* ---- defaults ---- */
-  var DEFAULT_GAS = ["H2", "CO", "CH4", "C2H4"];
-  var DEFAULT_LIQ = ["MeOH", "EtOH", "nPrOH", "MeCHO", "AllylOH"];
+  /* v1.6.2: every gas and liquid CO2RR product up to C6 in the main calculator's list is tracked by default; blank stays blank */
+  var DEFAULT_GAS = PRESET_ORDER.filter(function (id) { return PRESETS[id].phase === "gas"; });
+  var DEFAULT_LIQ = PRESET_ORDER.filter(function (id) { return PRESETS[id].phase === "liquid"; });
   /* Schema 2 (v1.5.1): liquid sampling interval liqH (default 2 h) drives the default swaps; exFirst toggles the
      default exclusion of the first injection after each swap; swaps may carry pinned: true (planned time set by hand). */
   var OLD_DEFAULT_SWAPS = ["2026-11-26T16:08:55", "2026-11-26T21:52:07", "2026-11-27T03:56:46"];
   function blankSwap(planned) { return { planned: planned || "", actual: "", salt: false, note: "" }; }
   function defaults() {
     var d = {
-      schema: 4, runName: "", notes: "",
+      schema: 5, runName: "", notes: "",
       I_mA: "", area: "1", flow: "20", gasRef: "std", T: "298.15", P: "101325",
       pH: "", eref: "agcl_sat", E0: "0.197", slopeMode: "0591", irMode: "ci", Ru: "", fComp: "0",
       runStart: "2026-11-23T10:00:00", firstInj: "2026-11-23T10:15:00", interval: "1287", blockH: "4", runH: "24", liqH: "2", exFirst: false, exInj1: true,
@@ -186,7 +195,11 @@
     o.final = Object.assign({ planned: toInputSGT(parseSGT(o.runStart) + pnum(o.runH) * 3600e3), actual: "", salt: false, note: "" }, o.final || {});
     o.gasIds = Array.isArray(o.gasIds) ? o.gasIds : d.gasIds; o.liqIds = Array.isArray(o.liqIds) ? o.liqIds : d.liqIds;
     o.inj = o.inj || {}; o.liq = o.liq || {};
-    o.schema = 4;
+    if ((o.schema || 1) < 5) { /* v1.6.2: track every product (blank = not measured, so results are unchanged) */
+      o.gasIds = DEFAULT_GAS.filter(function (id) { return true; }); o.liqIds = DEFAULT_LIQ.slice();
+      if (o.irMode !== "manual" && o.irMode !== "none") o.irMode = "ci";
+    }
+    o.schema = 5;
     return o;
   }
   /* The untouched v1.5.0 default plan (3 planned 6 h swaps, nothing logged, no liquid data). */
@@ -339,10 +352,12 @@
     var I_mA = pnum(st.I_mA), A = pnum(st.area), flow = pnum(st.flow);
     var std = st.gasRef !== "custom", T = std ? 273.15 : pnum(st.T), Pa = std ? 101325 : pnum(st.P);
     var ref = EREF[st.eref] || EREF.agcl_sat, E0 = st.eref === "custom" ? pnum(st.E0) : ref.E0;
-    var ci = st.irMode !== "manual", Ru = pnum(st.Ru), fC = st.fComp;
+    /* iR mode: "ci" current interrupt (potentiostat compensates, E_corr = E) | "none" no correction (E_corr = E, uncompensated)
+       | "manual" post-correction E_corr = E + |I|·Ru_unc (cathodic, as app.js) */
+    var ir = st.irMode === "manual" || st.irMode === "none" ? st.irMode : "ci", ci = ir !== "manual", Ru = pnum(st.Ru), fC = st.fComp;
     var c = { I_mA: I_mA, IA: I_mA / 1000, A: A, jtot: I_mA / A, flow: flow, T: T, P: Pa, ndot: molarFlow(flow, T, Pa),
       E0: E0, refLabel: ref.label, noPh: !!ref.noPh, pH: pnum(st.pH), slope: nernstSlope(st.slopeMode, std ? 298.15 : T),
-      ci: ci, Ru: Ru, fComp: fC, RuUnc: ci ? 0 : ((pnum(fC) >= 100) ? 0 : ruUnc(Ru, fC)) };
+      ci: ci, ir: ir, irLabel: ir === "manual" ? "Manual Ru (post-correction)" : ir === "none" ? "None (uncorrected)" : "Current interrupt (CI)", Ru: Ru, fComp: fC, RuUnc: ci ? 0 : ((pnum(fC) >= 100) ? 0 : ruUnc(Ru, fC)) };
     c.okGas = c.I_mA > 0 && c.ndot > 0 && isFinite(c.ndot);
     c.basis = (c.noPh || isFinite(c.pH)) && (c.noPh || isFinite(E0)) ? "RHE" : "ref";
     return c;
@@ -369,8 +384,9 @@
       if (has && c.okGas) {
         var tot = 0, cs = 0;
         st.gasIds.forEach(function (id) {
-          var p = PRESETS[id], ppm = pnum(rec.ppm[id]); if (!isFinite(ppm)) ppm = 0;
-          var f = fe(ppm, p.n, c.ndot, c.IA); r.ppm[id] = ppm; r.fe[id] = f; r.j[id] = f / 100 * c.jtot; tot += f; if (isCarbon(id)) cs += f;
+          var ppm = pnum(rec.ppm[id]); /* v1.6.2: blank ppm = not measured → blank FE (was 0) */
+          if (!isFinite(ppm)) { r.ppm[id] = NaN; r.fe[id] = NaN; r.j[id] = NaN; return; }
+          var f = fe(ppm, nE(id), c.ndot, c.IA); r.ppm[id] = ppm; r.fe[id] = f; r.j[id] = f / 100 * c.jtot; tot += f; if (isCarbon(id)) cs += f;
         });
         r.feTot = tot; r.feC = cs;
       }
@@ -410,7 +426,7 @@
         o.c[id] = { we: cw, ce: ce };
         if (!isFinite(cw) && !isFinite(ce)) return;
         o.any = true;
-        var f = (isFinite(Vw) && isFinite(Vc) && Q > 0) ? feLiquid(isFinite(cw) ? cw : 0, isFinite(ce) ? ce : 0, Vw, Vc, PRESETS[id].n, Q) : NaN;
+        var f = (isFinite(Vw) && isFinite(Vc) && Q > 0) ? feLiquid(isFinite(cw) ? cw : 0, isFinite(ce) ? ce : 0, Vw, Vc, nE(id), Q) : NaN;
         o.fe[id] = f; if (isFinite(f)) { tot += f; nOk++; }
       });
       o.tot = nOk ? tot : NaN;
@@ -431,7 +447,8 @@
        FE_cum,k = n·F·N_k/Q_k·100;  FE_int,k = n·F·(N_k − N_{k−1})/(Q_k − Q_{k−1})·100 (N_0 = 0, Q_0 = 0);
        j_int,k = FE_int,k/100·|I|/A.
      Units: c in μM, V in mL → μmol = c·V·1e-3; mol = μmol·1e-6. A blank c in a sample with any c entered counts as 0
-     (not detected). If an earlier sample has no data, the removed term is unknown and later N_k are left blank. */
+     (not detected) only in the other chamber of a product entered in one chamber; a product left blank in a sample is not
+     measured, so its removed term is unknown and its later N_k stay blank (enter 0 for not detected). */
   function sampCfg(st) {
     var ch = st.sampCh === "we" || st.sampCh === "ce" ? st.sampCh : "both";
     return { ch: ch, we: ch !== "ce", ce: ch !== "we", V0w: pnum(st.V0w), V0c: pnum(st.V0c), vsW: pnum(st.vsW), vsC: pnum(st.vsC), rep: !!st.sampRep };
@@ -455,13 +472,15 @@
       o.tMid = (o.tStart + o.tEnd) / 2; o.any = o.has;
       var tc = 0, ti = 0, nOk = 0;
       st.liqIds.forEach(function (id) {
-        var cc = (L.c || {})[id] || {}, cw = pnum(cc.we), ce = pnum(cc.ce), n = PRESETS[id].n;
+        var cc = (L.c || {})[id] || {}, cw = pnum(cc.we), ce = pnum(cc.ce), n = nE(id);
         o.c[id] = { we: cw, ce: ce };
-        var pr = prev ? prev.rem[id] : { we: 0, ce: 0 }, pc = prev ? prev.c[id] : null;
-        /* removed so far (μmol) = previous removed + c_{k−1}·v_s (blank → 0 in a sample with data; unknown if that sample had no data) */
-        var rem = !prev ? { we: 0, ce: 0 } : (prev.has ? { we: pr.we + (cfg.we && isFinite(pc.we) ? pc.we : 0) * cfg.vsW * 1e-3, ce: pr.ce + (cfg.ce && isFinite(pc.ce) ? pc.ce : 0) * cfg.vsC * 1e-3 } : { we: NaN, ce: NaN });
+        var pr = prev ? prev.rem[id] : { we: 0, ce: 0 }, pc = prev ? prev.c[id] : null, hp = (cfg.we && isFinite(cw)) || (cfg.ce && isFinite(ce));
+        o.hasP = o.hasP || {}; o.hasP[id] = hp;
+        /* removed so far (μmol) = previous removed + c_{k−1}·v_s. v1.6.2: per product — if the product was entered in the previous
+           sample (either sampled chamber; a blank other chamber counts 0) it is known, else unknown (blank = not measured). */
+        var rem = !prev ? { we: 0, ce: 0 } : (prev.hasP[id] ? { we: pr.we + (cfg.we && isFinite(pc.we) ? pc.we : 0) * cfg.vsW * 1e-3, ce: pr.ce + (cfg.ce && isFinite(pc.ce) ? pc.ce : 0) * cfg.vsC * 1e-3 } : { we: NaN, ce: NaN });
         o.rem[id] = rem;
-        var Nw = o.has ? (isFinite(cw) ? cw : 0) * o.Vw * 1e-3 + rem.we : NaN, Nc = o.has ? (isFinite(ce) ? ce : 0) * o.Vc * 1e-3 + rem.ce : NaN;
+        var Nw = hp ? (isFinite(cw) ? cw : 0) * o.Vw * 1e-3 + rem.we : NaN, Nc = hp ? (isFinite(ce) ? ce : 0) * o.Vc * 1e-3 + rem.ce : NaN;
         var Nt = (cfg.we ? Nw : 0) + (cfg.ce ? Nc : 0);
         o.N[id] = { we: Nw, ce: Nc, tot: Nt };
         var Np = prev ? prev.N[id].tot : 0, Qp = prev ? prev.Qcum : 0;
@@ -470,7 +489,9 @@
         o.j[id] = o.fe[id] / 100 * c.jtot;
         if (isFinite(o.fe[id]) || isFinite(o.feCum[id])) { nOk++; tc += isFinite(o.feCum[id]) ? o.feCum[id] : 0; ti += isFinite(o.fe[id]) ? o.fe[id] : 0; }
       });
-      if (nOk) { o.totCum = st.liqIds.every(function (id) { return isFinite(o.feCum[id]); }) ? tc : NaN; o.tot = st.liqIds.every(function (id) { return isFinite(o.fe[id]); }) ? ti : NaN; }
+      /* totals = sum over products with a value (blank products are not measured, not 0) */
+      var anyC = st.liqIds.some(function (id) { return isFinite(o.feCum[id]); }), anyI = st.liqIds.some(function (id) { return isFinite(o.fe[id]); });
+      if (nOk) { o.totCum = anyC ? tc : NaN; o.tot = anyI ? ti : NaN; }
       out.push(o); prev = o;
     });
     return out;
@@ -653,10 +674,10 @@
     meta("rhe", "E already vs RHE (1 = yes)", c.noPh ? 1 : 0, "", "", "0");
     meta("pH", "Electrolyte pH", num(st.pH), "", "Blank → no RHE conversion.", "0.00");
     meta("slope", "Nernst slope", c.slope, "V per pH", st.slopeMode === "nernst" ? "2.303·R·T/F" : "0.0591 V (25 °C)", "0.00000");
-    meta("ir", "iR mode", c.ci ? "CI" : "Manual", "", c.ci ? "Current interrupt: compensated in real time, E_corr = E (Ru_unc = 0)." : "Manual: E_corr = E + |I|·Ru_unc (cathodic).");
+    meta("ir", "iR mode", c.ir === "manual" ? "Manual" : c.ir === "none" ? "None" : "CI", "", c.ir === "none" ? "None: no iR correction, E_corr = E as measured (uncompensated; Ru_unc not applied)." : c.ci ? "Current interrupt: compensated in real time by the potentiostat, E_corr = E (Ru_unc = 0)." : "Manual: E_corr = E + |I|·Ru_unc (cathodic).");
     meta("Ru", "Ru", num(st.Ru), "Ω", "", "0.00");
     meta("f", "% compensated during run", num(st.fComp), "%", "Capped at 95 %; 100 → no correction.", "0");
-    meta("Ruu", "Ru_unc", Fm('IF(' + MR("ir") + '="CI",0,IF(N(' + MR("f") + ')>=100,0,IF(' + MR("Ru") + '="","",' + MR("Ru") + '*(1-MIN(N(' + MR("f") + '),95)/100))))', c.RuUnc), "Ω", "Ru_unc = Ru·(1 − min(f,95)/100)", "0.000");
+    meta("Ruu", "Ru_unc", Fm('IF(OR(' + MR("ir") + '="CI",' + MR("ir") + '="None"),0,IF(N(' + MR("f") + ')>=100,0,IF(' + MR("Ru") + '="","",' + MR("Ru") + '*(1-MIN(N(' + MR("f") + '),95)/100))))', c.RuUnc), "Ω", "Ru_unc = Ru·(1 − min(f,95)/100)", "0.000");
     meta("t0", "Run start (SGT)", fmtISO(sch.t0), "UTC+8", "All clock times in this workbook are Singapore time.");
     meta("t1", "First injection (SGT)", fmtISO(parseSGT(st.firstInj)), "UTC+8", "");
     meta("iv", "Injection interval", num(st.interval), "s", "t_k = t_first + (k − 1)·interval", "0.###");
@@ -676,16 +697,16 @@
     meta("exFirst", "Exclude first injection after each " + evW, st.exFirst === false ? "No" : "Yes", "", "Default exclusions per gas block: " + (sch.exPerBlock || []).map(function (n, i) { return "B" + (i + 1) + " " + n; }).join(", ") + ". Manual per-injection overrides apply on top.");
     meta("guard", (smp ? "Sample" : "Swap") + "–injection guard", sch.guard, "s", (smp ? "Samples" : "Swaps") + " closer than this to an injection are flagged.", "0");
     meta("thr", "H2 FE warning threshold", num(st.h2Thresh), "percentage points", "Flag a block when FE_H2 exceeds the first block with data by more than this.", "0.0");
-    gas.concat(liq).forEach(function (p) { meta("n_" + p.id, "n_e " + prodDisplay(p), p.n, "e^-", "Ne = 4C + H − 2O (" + p.formula + "); " + p.phase + " product", "0"); });
+    gas.concat(liq).forEach(function (p) { meta("n_" + p.id, "n_e " + prodDisplay(p), p.n, "e^-", "Ne = 4C + H − 2O of " + p.formula + " (neutral product from CO2), computed from the formula; " + p.phase + " product", "0"); });
     var notes = [
-      ["Gas FE", "FE_i (%) = n_i·F·(ppm_i·1e-6)·ṅ_gas / |I| ·100. A blank ppm in an injection with any ppm entered counts as 0 (not detected)."],
+      ["Gas FE", "FE_i (%) = n_i·F·(ppm_i·1e-6)·ṅ_gas / |I| ·100. A blank ppm means not measured and stays blank (enter 0 for not detected); totals sum the entered products."],
       ["Partial j", "j_i (mA cm^-2) = FE_i/100 · |I|/A"],
       ["Potential", "E_corr = E (CI) or E + |I|·Ru_unc (manual);  E_RHE = E_corr + E°ref + slope·pH"],
       ["Blocks", "Block averages = arithmetic mean and sample SD (n − 1) over included injections. Included = has GC data and not excluded. " + (smp ? "Setting “Exclude first injection after each liquid sample” (default off in sampling mode: a syringe sample does not disturb the gas flow the way a swap does) is " + (st.exFirst === false ? "off" : "on") + "; see GC_block_avg “n excluded”." : "The first injection after each electrolyte swap is excluded by default (setting “Exclude first injection after each swap”; see GC_block_avg “n excluded”).") + " Block formulas reference the rows included at export; re-export from the app after changing exclusions."]
     ].concat(smp ? [
       ["Liquid sampling", "A liquid sample of v_s (mL) is withdrawn from each sampled chamber for headspace GC at every sample time; the rest of the electrolyte stays in the cell, so liquid products ACCUMULATE over the run. Sample k = 1…K (sample K = final, at the run end)."],
       ["Volume", "V_k = volume in the chamber just before sample k is drawn. No replacement: V_k = V0 − (k − 1)·v_s. Replacement with fresh electrolyte: V_k = V0. Evaporation and crossover of volume are not modelled."],
-      ["Mass balance", "Moles of product made up to sample k, per chamber: N_k = c_k·V_k + Σ_{j<k} c_j·v_s  (what is in the chamber now + what earlier samples removed). In μmol: c (μM) × V (mL) × 1e-3. With replacement the removed term is identical: the fresh electrolyte brings no product, it only dilutes, and that dilution is already in the measured c_k (c_k·V0 is the amount left in the chamber). Total N_k = N_k,WE + N_k,CE over the sampled chambers. A blank c in a sample with any c entered counts as 0 (not detected); if an earlier sample has no data, its removed amount is unknown and later N_k are left blank. Product lost to the gas stream (volatile species stripped by the CO2 flow) is not counted."],
+      ["Mass balance", "Moles of product made up to sample k, per chamber: N_k = c_k·V_k + Σ_{j<k} c_j·v_s  (what is in the chamber now + what earlier samples removed). In μmol: c (μM) × V (mL) × 1e-3. With replacement the removed term is identical: the fresh electrolyte brings no product, it only dilutes, and that dilution is already in the measured c_k (c_k·V0 is the amount left in the chamber). Total N_k = N_k,WE + N_k,CE over the sampled chambers. A blank c means not measured and stays blank (enter 0 for not detected); a blank c in the other chamber of a product entered in one chamber counts as 0. If a product was not measured in an earlier sample, its removed amount is unknown and its later N_k are left blank. Totals sum the products with values. Product lost to the gas stream (volatile species stripped by the CO2 flow) is not counted."],
       ["Charge", "Q_k (cumulative charge from t0 to sample k) = |Q_cum measured| when entered (e.g. read in Gamry Echem Analyst up to elapsed_s; sign ignored), else Q_{k−1} + |I|·(t_k − t_{k−1}) with t_0 = run start (logged sample times when logged, else planned). Interval charge = Q_k − Q_{k−1}. elapsed_s = seconds from t0."],
       ["Liquid FE", "Cumulative FE_k (%) = n·F·N_k·1e-6/Q_k·100 (average since t0). Interval FE_k (%) = n·F·(N_k − N_{k−1})·1e-6/(Q_k − Q_{k−1})·100 with N_0 = 0, Q_0 = 0 (FE during the interval ending at sample k). Interval partial j (mA cm^-2) = interval FE/100·|I|/A."],
       ["Liquid FE on blocks", "Stability_summary liquid FE per block = Σ_k interval FE_k × (overlap of interval k with the block)/(block duration). Block edges are the midpoints of the GC gaps containing the nominal block boundaries (same rule as the default sample times), so with 2 h sampling each 4 h block takes exactly two whole intervals. Valid because |I| is constant (charge ∝ time); blank if any overlapping interval has no liquid data."]
@@ -719,8 +740,8 @@
       shG.set(G.Ec + n, Fm('IF(OR(' + G.E + n + '="",' + MR("Ruu") + '=""),"",' + G.E + n + "+" + MR("I") + "/1000*" + MR("Ruu") + ")", r.Ec));
       shG.set(G.Er + n, Fm('IF(' + G.Ec + n + '="","",IF(' + MR("rhe") + "=1," + G.Ec + n + ',IF(' + MR("pH") + '="","",' + G.Ec + n + "+" + MR("E0") + "+" + MR("slope") + "*" + MR("pH") + ")))", r.Er));
       gas.forEach(function (p) {
-        shG.set(G.fe[p.id] + n, Fm("IF($" + G.has + n + '=0,"",' + MR("n_" + p.id) + "*" + MR("F") + "*" + G.ppm[p.id] + n + "*1E-6*" + MR("ndot") + "/(" + MR("I") + "/1000)*100)", r.has ? r.fe[p.id] : ""));
-        shG.set(G.j[p.id] + n, Fm("IF($" + G.has + n + '=0,"",' + G.fe[p.id] + n + "/100*" + MR("j") + ")", r.has ? r.j[p.id] : ""));
+        shG.set(G.fe[p.id] + n, Fm("IF(OR($" + G.has + n + '=0,' + G.ppm[p.id] + n + '=""),"",' + MR("n_" + p.id) + "*" + MR("F") + "*" + G.ppm[p.id] + n + "*1E-6*" + MR("ndot") + "/(" + MR("I") + "/1000)*100)", r.has && isFinite(r.fe[p.id]) ? r.fe[p.id] : ""));
+        shG.set(G.j[p.id] + n, Fm("IF(OR($" + G.has + n + '=0,' + G.fe[p.id] + n + '=""),"",' + G.fe[p.id] + n + "/100*" + MR("j") + ")", r.has && isFinite(r.j[p.id]) ? r.j[p.id] : ""));
         var pv = pnum(rec.ppm && rec.ppm[p.id]); shG.set(G.ppm[p.id] + n, isFinite(pv) ? pv : null);
       });
       shG.set(G.tot + n, Fm("IF($" + G.has + n + '=0,"",SUM(' + feCols[0] + n + ":" + feCols[feCols.length - 1] + n + "))", r.has ? r.feTot : ""));
@@ -813,21 +834,22 @@
         shL.set(L.has + n, w.has ? 1 : 0);
         liq.forEach(function (p) {
           var id = p.id, cv = w.c[id] || {}, cw = L.cw[id], cc = L.cc[id], rw = L.rw[id], rc = L.rc[id], Nw = L.Nw[id], Nc = L.Nc[id], Nt = L.Nt[id], nn = MR("n_" + id);
+          function HP(r) { return "OR(AND(" + MR("sampW") + "=1," + cw + r + '<>""),AND(' + MR("sampC") + "=1," + cc + r + '<>""))'; } /* product entered in a sampled chamber */
           shL.set(cw + n, isFinite(cv.we) ? cv.we : null); shL.set(cc + n, isFinite(cv.ce) ? cv.ce : null);
           /* removed so far: 0 at k = 1; else previous removed + c_{k−1}·v_s (μM·mL·1e-3 = μmol); blank if the previous sample has no data */
-          shL.set(rw + n, i ? Fm('IF(OR(' + rw + pv + '="",' + L.has + pv + '=0),"",' + rw + pv + "+IF(" + MR("sampW") + "=1,N(" + cw + pv + ")*" + MR("vsW") + "*1E-3,0))", v(w.rem[id].we)) : 0);
-          shL.set(rc + n, i ? Fm('IF(OR(' + rc + pv + '="",' + L.has + pv + '=0),"",' + rc + pv + "+IF(" + MR("sampC") + "=1,N(" + cc + pv + ")*" + MR("vsC") + "*1E-3,0))", v(w.rem[id].ce)) : 0);
-          shL.set(Nw + n, Fm('IF(OR(' + L.has + n + '=0,' + rw + n + '=""),"",N(' + cw + n + ")*" + L.Vw + n + "*1E-3+" + rw + n + ")", w.has ? v(w.N[id].we) : ""));
-          shL.set(Nc + n, Fm('IF(OR(' + L.has + n + '=0,' + rc + n + '=""),"",N(' + cc + n + ")*" + L.Vc + n + "*1E-3+" + rc + n + ")", w.has ? v(w.N[id].ce) : ""));
-          shL.set(Nt + n, Fm('IF(OR(AND(' + MR("sampW") + '=1,' + Nw + n + '=""),AND(' + MR("sampC") + '=1,' + Nc + n + '=""),' + L.has + n + '=0),"",IF(' + MR("sampW") + "=1," + Nw + n + ",0)+IF(" + MR("sampC") + "=1," + Nc + n + ",0))", v(w.N[id].tot)));
+          shL.set(rw + n, i ? Fm('IF(OR(' + rw + pv + '="",NOT(' + HP(pv) + ')),"",' + rw + pv + "+IF(" + MR("sampW") + "=1,N(" + cw + pv + ")*" + MR("vsW") + "*1E-3,0))", v(w.rem[id].we)) : 0);
+          shL.set(rc + n, i ? Fm('IF(OR(' + rc + pv + '="",NOT(' + HP(pv) + ')),"",' + rc + pv + "+IF(" + MR("sampC") + "=1,N(" + cc + pv + ")*" + MR("vsC") + "*1E-3,0))", v(w.rem[id].ce)) : 0);
+          shL.set(Nw + n, Fm('IF(OR(NOT(' + HP(n) + '),' + rw + n + '=""),"",N(' + cw + n + ")*" + L.Vw + n + "*1E-3+" + rw + n + ")", v(w.N[id].we)));
+          shL.set(Nc + n, Fm('IF(OR(NOT(' + HP(n) + '),' + rc + n + '=""),"",N(' + cc + n + ")*" + L.Vc + n + "*1E-3+" + rc + n + ")", v(w.N[id].ce)));
+          shL.set(Nt + n, Fm('IF(OR(AND(' + MR("sampW") + '=1,' + Nw + n + '=""),AND(' + MR("sampC") + '=1,' + Nc + n + '=""),NOT(' + HP(n) + ')),"",IF(' + MR("sampW") + "=1," + Nw + n + ",0)+IF(" + MR("sampC") + "=1," + Nc + n + ",0))", v(w.N[id].tot)));
           shL.set(L.fc[id] + n, Fm('IF(OR(' + Nt + n + '="",N(' + L.Qk + n + ')<=0),"",' + nn + "*" + MR("F") + "*" + Nt + n + "*1E-6/" + L.Qk + n + "*100)", v(w.feCum[id])));
           shL.set(L.fe[id] + n, Fm(i ? 'IF(OR(' + Nt + n + '="",' + Nt + pv + '="",N(' + L.Qk + n + ")-N(" + L.Qk + pv + ')<=0),"",' + nn + "*" + MR("F") + "*(" + Nt + n + "-" + Nt + pv + ")*1E-6/(" + L.Qk + n + "-" + L.Qk + pv + ")*100)"
             : 'IF(OR(' + Nt + n + '="",N(' + L.Qk + n + ')<=0),"",' + nn + "*" + MR("F") + "*(" + Nt + n + "-0)*1E-6/(" + L.Qk + n + "-0)*100)", v(w.fe[id])));
           shL.set(L.j[id] + n, Fm('IF(' + L.fe[id] + n + '="","",' + L.fe[id] + n + "/100*" + MR("j") + ")", v(w.j[id])));
         });
         var fc = liq.map(function (p) { return L.fc[p.id] + n; }), fi = liq.map(function (p) { return L.fe[p.id] + n; });
-        shL.set(L.tc + n, fc.length ? Fm("IF(COUNT(" + fc.join(",") + ")<" + fc.length + ',"",SUM(' + fc.join(",") + "))", v(w.totCum)) : null);
-        shL.set(L.tot + n, fi.length ? Fm("IF(COUNT(" + fi.join(",") + ")<" + fi.length + ',"",SUM(' + fi.join(",") + "))", v(w.tot)) : null);
+        shL.set(L.tc + n, fc.length ? Fm("IF(COUNT(" + fc.join(",") + ')=0,"",SUM(' + fc.join(",") + "))", v(w.totCum)) : null);
+        shL.set(L.tot + n, fi.length ? Fm("IF(COUNT(" + fi.join(",") + ')=0,"",SUM(' + fi.join(",") + "))", v(w.tot)) : null);
       });
       shL.finish(); shL.ws.views = [{ state: "frozen", xSplit: 2, ySplit: 1 }];
       wins.forEach(function (w, i) { [L.tc, L.tot].forEach(function (Lc) { var x = shL.ws.getCell(Lc + (i + 2)); x.font = { name: "Calibri", size: 10, bold: true }; }); });
@@ -933,7 +955,7 @@
   }
 
   var API = { R: R, F: F, PRESETS: PRESETS, PRESET_ORDER: PRESET_ORDER, EREF: EREF, CUSTOM_HEX: CUSTOM_HEX, prodDisplay: prodDisplay, prodSym: prodSym, P: P, isCarbon: isCarbon,
-    molarFlow: molarFlow, fe: fe, liquidSamples: liquidSamples, sampCfg: sampCfg, isSample: isSample, isUntouchedSwapPlan: isUntouchedSwapPlan, isOldStartUnlogged: isOldStartUnlogged, shiftStart: shiftStart, feLiquid: feLiquid, ruUnc: ruUnc, eCorr: eCorr, nernstSlope: nernstSlope, eRhe: eRhe, pnum: pnum, mstat: mstat,
+    molarFlow: molarFlow, fe: fe, neFromFormula: neFromFormula, nE: nE, liquidSamples: liquidSamples, sampCfg: sampCfg, isSample: isSample, isUntouchedSwapPlan: isUntouchedSwapPlan, isOldStartUnlogged: isOldStartUnlogged, shiftStart: shiftStart, feLiquid: feLiquid, ruUnc: ruUnc, eCorr: eCorr, nernstSlope: nernstSlope, eRhe: eRhe, pnum: pnum, mstat: mstat,
     parseSGT: parseSGT, toInputSGT: toInputSGT, fmtISO: fmtISO, fmtClock: fmtClock, fmtDur: fmtDur,
     defaults: defaults, migrate: migrate, isOldDefaultPlan: isOldDefaultPlan, regenSwaps: regenSwaps, autoSwapsDetail: autoSwapsDetail, hasLiqData: hasLiqData, OLD_DEFAULT_SWAPS: OLD_DEFAULT_SWAPS, buildSchedule: buildSchedule, autoSwaps: autoSwaps, reanchor: reanchor, cond: cond, eChain: eChain,
     computeInjections: computeInjections, blockStats: blockStats, liquidWindows: liquidWindows, stabilityCheck: stabilityCheck, overlapW: overlapW, blockEdges: blockEdges, computeAll: computeAll,

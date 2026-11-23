@@ -29,11 +29,11 @@ Object.keys(S.PRESETS).forEach(function (id) {
 function on26(d) { d = S.shiftStart(d, "2026-11-26T10:00:00"); d.exInj1 = false; return d; }
 function SW() { var d = on26(S.defaults()); d.liqMode = "swap"; d.exFirst = true; return d; }
 var ND = S.defaults();
-ok(ND.liqMode === "sample" && ND.exFirst === false && ND.schema === 4 && ND.sampCh === "both" && ND.V0w === "18" && ND.V0c === "18" && ND.vsW === "1" && ND.vsC === "1" && ND.sampRep === false, "v1.6.0 defaults: sampling mode, both chambers, V0 18 mL, v_s 1 mL, no replacement, exclusion off");
+ok(ND.liqMode === "sample" && ND.exFirst === false && ND.schema === 5 && ND.sampCh === "both" && ND.V0w === "18" && ND.V0c === "18" && ND.vsW === "1" && ND.vsC === "1" && ND.sampRep === false, "v1.6.0 defaults: sampling mode, both chambers, V0 18 mL, v_s 1 mL, no replacement, exclusion off");
 
 /* --- 1. default schedule: 1287 s from 10:15 SGT, 4 h blocks, 2 h liquid sampling over 24 h --- */
 var st = SW(), sch = S.buildSchedule(st);
-ok(sch.ok && st.interval === "1287" && st.liqH === "2" && st.exFirst === true && st.schema === 4, "swap-mode defaults: 1287 s, 2 h liquid sampling, exclusion on, schema 2");
+ok(sch.ok && st.interval === "1287" && st.liqH === "2" && st.exFirst === true && st.schema === 5, "swap-mode defaults: 1287 s, 2 h liquid sampling, exclusion on, schema 2");
 ok(sch.injections.length === 67, "67 injections (got " + sch.injections.length + ")");
 ok(S.fmtClock(sch.injections[66].ms) === "Fri 27 Nov 09:50:42", "last injection Fri 09:50:42 (got " + S.fmtClock(sch.injections[66].ms) + ")");
 ok(near(sch.injections[0].el, 900) && near(sch.injections[1].el, 2187) && near(sch.injections[66].el, 85842), "elapsed t_k = 900 + (k−1)·1287 s");
@@ -95,7 +95,7 @@ var old = { schema: 1, I_mA: "50", runStart: "2026-11-26T10:00:00", firstInj: "2
   gasIds: ["H2", "CO"], liqIds: ["EtOH"], inj: { 1: { E: "-1.85", ppm: { H2: "3000" } } }, liq: {}, h2Thresh: "5", guardS: "300" };
 ok(S.isOldDefaultPlan(old), "untouched v1.5.0 plan detected");
 var mo = S.migrate(old), mso = S.buildSchedule(mo);
-ok(mo.schema === 4 && mo.liqMode === "swap" && mo.exFirst === true && mo.liqH === "6" && mo.swaps.length === 3 && mso.ok && mso.windows.length === 4 && JSON.stringify(Object.keys(mso.defaultEx).map(Number)) === "[18,34,51]", "migrated v1.5.0 record keeps its 3 swaps / 4 windows / exclusions 18, 34, 51");
+ok(mo.schema === 5 && mo.liqMode === "swap" && mo.exFirst === true && mo.liqH === "6" && mo.swaps.length === 3 && mso.ok && mso.windows.length === 4 && JSON.stringify(Object.keys(mso.defaultEx).map(Number)) === "[18,34,51]", "migrated v1.5.0 record keeps its 3 swaps / 4 windows / exclusions 18, 34, 51");
 var old2 = JSON.parse(JSON.stringify(old)); old2.swaps[0].actual = "2026-11-26T16:09:20"; old2.swaps[1].salt = true; old2.liq = { 0: { Vw: "15", Vc: "15", c: { EtOH: { we: "7000" } } } }; delete old2.liqH;
 var mo2 = S.migrate(old2), M2 = S.computeAll(mo2);
 ok(!S.isOldDefaultPlan(old2) && mo2.liqMode === "swap" && !S.isUntouchedSwapPlan(old2) && S.isUntouchedSwapPlan(old) && mo2.liqH === "6" && mo2.swaps[0].actual === "2026-11-26T16:09:20" && mo2.swaps[1].salt && M2.wins.length === 4 && isFinite(M2.wins[0].fe.EtOH), "edited v1.5.0 record loads unchanged (logged swap, salt tick, liquid FE)");
@@ -118,9 +118,9 @@ g.inj[18] = { E: "-1.9", ppm: { H2: "9000" } };      /* default-excluded */
 g.inj[19] = { E: "-1.86", ppm: { H2: "3500", CO: "4800" } };
 var M = S.computeAll(g);
 var r1 = M.res[0], feH2 = 2 * S.F * 3100e-6 * ndot / 0.05 * 100;
-ok(near(r1.fe.H2, feH2, 1e-9) && r1.fe.C2H4 === 0 && r1.included, "FE_H2 injection 1 = n·F·ppm·1e-6·ṅ/|I|·100; blank ppm → 0");
+ok(near(r1.fe.H2, feH2, 1e-9) && !isFinite(r1.fe.C2H4) && r1.included, "FE_H2 injection 1 = n·F·ppm·1e-6·ṅ/|I|·100; blank ppm stays blank (v1.6.2)");
 ok(near(r1.j.H2, r1.fe.H2 / 100 * 50, 1e-12), "partial j = FE/100·|I|/A");
-ok(near(r1.feC, r1.fe.CO + r1.fe.C2H4, 1e-12) && near(r1.feTot, r1.fe.H2 + r1.feC, 1e-12), "carbon FE excludes H2; total = sum");
+ok(near(r1.feC, r1.fe.CO, 1e-12) && near(r1.feTot, r1.fe.H2 + r1.feC, 1e-12), "carbon FE excludes H2; total = sum");
 ok(near(r1.Er, -1.851 + 0.197 + 0.0591 * 6.8, 1e-12) && near(r1.Ec, -1.851), "CI: E_corr = E; E_RHE = E_corr + E° + 0.0591·pH");
 var B0 = M.blocks[0], incK = [1, 2, 3, 4, 7, 8, 9, 10, 11], vals = incK.map(function (k) { return 2 * S.F * (3000 + 100 * k) * 1e-6 * ndot / 0.05 * 100; });
 var mean = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, sd = Math.sqrt(vals.reduce(function (a, v) { return a + (v - mean) * (v - mean); }, 0) / (vals.length - 1));
@@ -260,6 +260,35 @@ ok(near(QX[0].elS, 7220) && near(QX[0].elPlan, 7200) && near(QX[0].elAct, 7220) 
 ok(near(QX[0].Qcum, 362.5) && near(QX[0].Q, 362.5) && near(QX[1].Qcum, 362.5 + 0.05 * 7180, 1e-9) && near(QX[2].Qcum, 1090) && near(QX[2].Q, 1090 - QX[1].Qcum, 1e-9), "|Q_cum| overrides; else Q_k−1 + |I|·Δt; interval = Q_k − Q_k−1");
 ok(near(QX[2].feCum.EtOH, 12 * S.F * 34.75e-6 / 1090 * 100, 1e-9), "cumulative FE uses the entered Q_cum");
 
+/* --- 9. v1.6.2: products up to C6, Ne from the formula, iR modes, blank = not measured --- */
+var NEtab = [];
+Object.keys(S.PRESETS).forEach(function (id) {
+  var p = S.PRESETS[id], f = p.formula, C = +((f.match(/C(\d*)/) || [0, "0"])[1] || 1), H = +((f.match(/H(\d*)/) || [0, "0"])[1] || 1), O = /O/.test(f) ? +((f.match(/O(\d*)/) || [0, "0"])[1] || 1) : 0;
+  if (!/C/.test(f)) C = 0;
+  var ne = S.neFromFormula(f);
+  ok(ne === 4 * C + H - 2 * O && ne === GC.PRESETS[id].n && S.nE(id) === ne && S.P(id).n === ne, "Ne(" + id + " " + f + ") = 4C + H − 2O = " + ne + " and equals app.js");
+  if (p.phase === "gas" && O === 0 && C > 0 && H === 2 * C + 2) ok(ne === 6 * C + 2, "alkane " + id + ": Ne = 6n + 2");
+  if (p.phase === "gas" && O === 0 && C > 0 && H === 2 * C) ok(ne === 6 * C, "alkene " + id + ": Ne = 6n");
+  NEtab.push({ id: id, name: S.prodDisplay(p), formula: f, phase: p.phase, Ne: ne });
+});
+ok(S.neFromFormula("H2") === 2 && S.neFromFormula("CO") === 2 && S.neFromFormula("CH2O2") === 2 && S.neFromFormula("C2H4") === 12 && S.neFromFormula("C6H14") === 38, "Ne spot checks: H2 2, CO 2, HCOOH 2, C2H4 12, C6H14 38");
+var DD = S.defaults();
+ok(["H2", "CO", "CH4", "C2H4", "C2H6", "C3H6", "C3H8", "1C4H8", "nC4H10", "1C5H10", "nC5H12", "1C6H12", "C6H14", "iC4H10"].every(function (id) { return DD.gasIds.indexOf(id) > -1; }) && DD.gasIds.length === 24, "all 24 gas products up to C6 tracked by default");
+ok(["HCOO", "MeOH", "AcO", "MeCHO", "EtOH", "EtCHO", "Me2CO", "AllylOH", "nPrOH", "BuCHO", "1BuOH", "PeOH", "1HexOH"].every(function (id) { return DD.liqIds.indexOf(id) > -1; }) && DD.liqIds.length === 16, "all 16 liquid products tracked by default");
+ok(Object.keys(S.PRESETS).every(function (id) { var m = S.PRESETS[id].formula.match(/C(\d*)/); return !m || +(m[1] || 1) <= 6; }), "nothing above C6");
+var mig = S.migrate({ schema: 4, gasIds: ["C2H4", "C2H6"], liqIds: ["EtOH"], swaps: [], inj: {}, liq: {} }); ok(mig.gasIds.length === 24 && mig.liqIds.length === 16, "older records (e.g. only ethane + ethylene) now show every product");
+/* iR modes */
+var ir = S.defaults(); ir.I_mA = "50"; ir.pH = "7"; ir.Ru = "4"; ir.fComp = "0"; ir.inj[2] = { E: "-1.85", ppm: { H2: "3000" } };
+ir.irMode = "ci"; var Rci = S.computeAll(ir).res[1]; ir.irMode = "none"; var Rno = S.computeAll(ir).res[1]; ir.irMode = "manual"; var Rma = S.computeAll(ir).res[1];
+ok(near(Rci.Ec, -1.85) && near(Rno.Ec, -1.85) && near(Rci.Er, -1.85 + 0.197 + 0.0591 * 7, 1e-12), "CI and None: no correction (E_corr = E), E_RHE from E");
+ok(near(Rma.Ec, -1.85 + 0.05 * 4, 1e-12) && near(Rma.Ec, GC.eCorr(-1.85, 0.05, 4, 0), 1e-12), "Manual: E_corr = E + |I|·Ru_unc, same as app.js eCorr");
+ok(S.cond(ir).irLabel === "Manual Ru (post-correction)" && S.migrate({ schema: 4, irMode: "x", swaps: [], inj: {}, liq: {} }).irMode === "ci", "iR labels; unknown mode → CI");
+/* blank liquids stay blank, totals sum the measured ones */
+var bl = JSON.parse(JSON.stringify(hx)); bl.liqIds = ["EtOH", "MeOH"]; var BL = S.computeAll(bl).wins;
+ok(!isFinite(BL[0].feCum.MeOH) && !isFinite(BL[0].fe.MeOH) && near(BL[0].totCum, BL[0].feCum.EtOH, 1e-12), "liquid never entered → blank, total = sum of entered products");
+bl.liq[0].c.MeOH = { we: "0" }; BL = S.computeAll(bl).wins; ok(near(BL[0].feCum.MeOH, 0) && !isFinite(BL[1].fe.MeOH), "entered 0 → 0 %; blank later → not measured (blank)");
+
+console.table(NEtab);
 var sampleTable = Ms.sch && S.computeAll(S.defaults()).sch.events.map(function (e) { var nj = S.computeAll(S.defaults()).sch.injections.reduce(function (b, j) { var d = Math.abs(j.ms - e.ms) / 1000; return !b || d < b.d ? { k: j.k, d: d, s: (e.ms - j.ms) / 1000 } : b; }, null);
   return { sample: e.label, SGT: S.fmtClock(e.ms), elapsed_s: Math.round(e.el), nearest: "#" + nj.k, offset_s: Math.round(nj.s), betweenInj: e.before ? "#" + e.before + "–#" + (e.firstAfter || "—") : "" }; });
 

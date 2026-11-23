@@ -79,7 +79,8 @@
     var c = M.c;
     document.querySelectorAll(".st-gas-custom").forEach(function (e) { e.hidden = S.gasRef !== "custom"; });
     document.querySelectorAll(".st-ir-manual").forEach(function (e) { e.hidden = S.irMode !== "manual"; });
-    document.querySelector(".st-ci-note").hidden = S.irMode === "manual";
+    var irn = { ci: "CI: the potentiostat compensates iR in real time, so no further correction: E<sub>corr</sub> = E.", none: "None: no iR correction; E<sub>corr</sub> = E as measured (uncompensated).", manual: "Post-correction: E<sub>corr</sub> = E + |I|·R<sub>u,unc</sub>, R<sub>u,unc</sub> = Ru·(1 − f), cathodic sign as in the FE calculator." };
+    $("st-ir-note").innerHTML = irn[M.c.ir] || irn.ci;
     document.querySelector(".st-e0").hidden = S.eref !== "custom";
     document.querySelectorAll("[data-seg]").forEach(function (g) { var k = g.getAttribute("data-seg"); g.querySelectorAll(".seg__btn").forEach(function (b) { b.classList.toggle("is-active", b.dataset.v === S[k]); b.setAttribute("aria-checked", b.dataset.v === S[k]); }); });
     $("st-exfirst").checked = S.exFirst !== false; $("st-exinj1").checked = S.exInj1 !== false;
@@ -94,7 +95,7 @@
       if (cf.ce) parts.push("anolyte (CE) " + (cf.rep ? cf.V0c + " mL throughout" : cf.V0c + " → " + +(cf.V0c - (K - 1) * cf.vsC).toFixed(3) + " mL before sample " + K));
       $("st-samp-hint").textContent = K ? K + " samples per chamber (" + (K - 1) + " mid-run + final at the run end). Volume: " + parts.join("; ") + "." : ""; }
     $("st-final-at").textContent = M.sch.events.length ? C.fmtClock(M.sch.events[M.sch.events.length - 1].ms) : "—";
-    $("st-cond").innerHTML = "|j| = " + sig(c.jtot, 4) + " mA cm⁻² · ṅ<sub>gas</sub> = " + (isFinite(c.ndot) ? c.ndot.toExponential(4) : "—") + " mol s⁻¹ · E basis: " + (c.basis === "RHE" ? "E<sub>RHE</sub>" : "E<sub>corr</sub> vs ref (enter pH for RHE)") + (c.okGas ? "" : ' · <b class="st-warn-t">enter |I| and flow to compute FE</b>');
+    $("st-cond").innerHTML = "|j| = " + sig(c.jtot, 4) + " mA cm⁻² · ṅ<sub>gas</sub> = " + (isFinite(c.ndot) ? c.ndot.toExponential(4) : "—") + " mol s⁻¹ · iR: " + c.irLabel + " · E basis: " + (c.basis === "RHE" ? "E<sub>RHE</sub>" : "E<sub>corr</sub> vs ref (enter pH for RHE)") + (c.okGas ? "" : ' · <b class="st-warn-t">enter |I| and flow to compute FE</b>');
   }
   function renderBlocksTable() {
     if (!M.sch.ok) { $("st-blocks").innerHTML = ""; return; }
@@ -154,10 +155,14 @@
   }
 
   /* ---------- products ---------- */
+  /* v1.6.2: all products are tracked; on screen the common ones plus any with a value are shown, the rest fold away */
+  var MAIN_GAS = ["H2", "CO", "CH4", "C2H4", "C2H6"], MAIN_LIQ = ["HCOO", "MeOH", "AcO", "MeCHO", "EtOH", "nPrOH"];
+  function split(ids, main, hasVal) { var a = [], b = []; ids.forEach(function (id) { (main.indexOf(id) > -1 || hasVal(id) ? a : b).push(id); }); return [a, b]; }
+  function fold(html, n, what) { return n ? '<details class="st-fold st-more"><summary>Show all ' + what + " (" + n + " more)</summary>" + html + "</details>" : ""; }
   function renderProdPick() {
     function list(ids, phase) {
       return C.PRESET_ORDER.filter(function (id) { return C.PRESETS[id].phase === phase; }).map(function (id) {
-        return '<label class="st-check st-check--sm"><input type="checkbox" data-prod="' + phase + '" value="' + id + '"' + (ids.indexOf(id) > -1 ? " checked" : "") + '><span>' + esc(pn(C.P(id))) + " · n = " + C.PRESETS[id].n + "</span></label>";
+        return '<label class="st-check st-check--sm"><input type="checkbox" data-prod="' + phase + '" value="' + id + '"' + (ids.indexOf(id) > -1 ? " checked" : "") + '><span>' + esc(pn(C.P(id))) + " · n = " + C.nE(id) + "</span></label>";
       }).join("");
     }
     $("st-prodpick").innerHTML = '<p class="st-sub">Gas (GC ppm)</p><div class="st-prodgrid">' + list(S.gasIds, "gas") + '</div><p class="st-sub">Liquid (HSGC / HPLC μM)</p><div class="st-prodgrid">' + list(S.liqIds, "liquid") + "</div>";
@@ -177,7 +182,11 @@
     box.innerHTML = '<div class="st-injhead"><b>Injection #' + sel + "</b> · " + C.fmtClock(j.ms) + " · t = " + Math.round(j.el) + " s · block " + (j.block + 1) + "</div>" +
       '<label class="field"><span class="field__label">E at this injection (V vs ' + esc(M.c.refLabel) + ')</span><input class="input" inputmode="decimal" data-inj="E" value="' + esc(rec.E || "") + '" placeholder="e.g. −1.85"></label>' +
       '<p class="gc-hint" id="ij-e-out"></p>' +
-      S.gasIds.map(function (id) { var p = C.P(id); return '<label class="field st-ppm"><span class="field__label"><i class="st-sw" style="background:' + p.hex + '"></i>' + esc(pn(p)) + ' · ppm</span><input class="input" inputmode="decimal" data-ppm="' + id + '" value="' + esc(rec.ppm && rec.ppm[id] || "") + '"><span class="field__help st-fe-out" id="ij-fe-' + id + '"></span></label>'; }).join("") +
+      (function () {
+        function f(id) { var p = C.P(id); return '<label class="field st-ppm"><span class="field__label"><i class="st-sw" style="background:' + p.hex + '"></i>' + esc(pn(p)) + ' · ppm</span><input class="input" inputmode="decimal" data-ppm="' + id + '" value="' + esc(rec.ppm && rec.ppm[id] || "") + '"><span class="field__help st-fe-out" id="ij-fe-' + id + '"></span></label>'; }
+        var sp = split(S.gasIds, MAIN_GAS, function (id) { return rec.ppm && String(rec.ppm[id] || "").trim() !== ""; });
+        return sp[0].map(f).join("") + fold(sp[1].map(f).join(""), sp[1].length, "gas products");
+      })() +
       '<label class="st-check"><input type="checkbox" id="ij-ex"' + (ex ? " checked" : "") + '><span>Exclude from block average' + (dEx ? " (default: first injection after " + esc(dEx.toLowerCase()) + ")" : "") + "</span></label>" +
       (rec.ex != null ? '<button type="button" class="btn btn--ghost st-full" id="ij-ex-reset">Reset exclusion to default</button>' : "") +
       '<p class="st-injtot" id="ij-tot"></p>';
@@ -186,7 +195,7 @@
     if (!M.res.length) return;
     var r = M.res[sel - 1]; if (!r) return;
     var eo = $("ij-e-out"); if (eo) eo.innerHTML = "E<sub>corr</sub> = " + sig(r.Ec, 4) + " V vs ref · E<sub>RHE</sub> = " + sig(r.Er, 4) + " V";
-    S.gasIds.forEach(function (id) { var e = $("ij-fe-" + id); if (e) e.textContent = r.has && isFinite(r.fe[id]) ? "FE " + f2(r.fe[id]) + " % · j " + sig(r.j[id], 3) + " mA cm⁻²" : ""; });
+    S.gasIds.forEach(function (id) { var e = $("ij-fe-" + id); if (e) e.textContent = r.has && isFinite(r.fe[id]) ? "FE " + f2(r.fe[id]) + " % · j " + sig(r.j[id], 3) + " mA cm⁻² · n = " + C.nE(id) : "n = " + C.nE(id); });
     var t = $("ij-tot"); if (t) t.innerHTML = r.has ? "Σ gas FE <b>" + f2(r.feTot) + " %</b> · carbon " + f2(r.feC) + " % · " + (r.included ? "included" : '<span class="st-warn-t">' + esc(r.reason) + "</span>") : '<span class="st-muted">No ppm entered yet.</span>';
   }
   function renderInjList() {
@@ -200,8 +209,10 @@
   function renderBlockCards() {
     $("st-blockcards").innerHTML = M.blocks.map(function (b) {
       return '<section class="st-bcard"><h3>Block ' + (b.b + 1) + ' <span>' + b.tStart.toFixed(0) + "–" + b.tEnd.toFixed(0) + " h · n = " + b.n + " · " + b.nEx + " excluded</span></h3>" +
-        S.gasIds.map(function (id) { var p = C.P(id); return '<p class="st-kv"><span><i class="st-sw" style="background:' + p.hex + '"></i>' + esc(pn(p)) + "</span><b>" + pm(b.fe[id]) + " %</b></p>"; }).join("") +
+        (function () { var withD = S.gasIds.filter(function (id) { return b.fe[id] && b.fe[id].n > 0; });
+          return withD.length ? withD.map(function (id) { var p = C.P(id); return '<p class="st-kv"><span><i class="st-sw" style="background:' + p.hex + '"></i>' + esc(pn(p)) + "</span><b>" + pm(b.fe[id]) + " %<small> · j " + pm(b.j[id], 3) + "</small></b></p>"; }).join("") : '<p class="st-muted">No gas data yet.</p>'; })() +
         '<p class="st-kv st-kv--tot"><span>Σ gas FE</span><b>' + pm(b.tot) + ' %</b></p><p class="st-kv"><span>Gas carbon products</span><b>' + pm(b.carbon) + ' %</b></p>' +
+        (function () { var k = M.chk && M.chk.blocks[b.b]; return '<p class="st-kv"><span>Σ liquid FE (time-weighted)</span><b>' + f2(k ? k.liqTW : NaN) + ' %</b></p><p class="st-kv st-kv--tot"><span>Total FE (gas + liquid)</span><b>' + f2(k ? k.feTot : NaN) + " %</b></p>"; })() +
         '<p class="st-kv"><span>E (' + (M.c.basis === "RHE" ? "V vs RHE" : "V vs ref") + ")</span><b>" + pm(b.Eb, 3) + "</b></p></section>";
     }).join("");
   }
@@ -216,10 +227,14 @@
       return '<details class="st-win" data-win="' + i + '"' + (open ? " open" : "") + '><summary class="st-win__sum"><span class="st-swap__h">' + esc(e.label) + '</span> <span class="st-fe-out" id="wn-sum-' + i + '"></span><span class="st-muted st-win__h" id="wn-h-' + i + '"></span></summary>' +
         '<p class="st-elapsed" id="wn-el-' + i + '"></p>' +
         '<label class="field"><span class="field__label">Cumulative charge from start, Q (C)</span><input class="input" inputmode="decimal" data-wf="Qcum" value="' + esc(L.Qcum || "") + '" id="wn-q-' + i + '" placeholder="blank → |I|·t"><span class="field__help">From Gamry Echem Analyst, t₀ up to the elapsed seconds above. Sign ignored. Overrides |I|·Δt.</span></label>' +
-        S.liqIds.map(function (id) { var p = C.P(id), cc = (L.c || {})[id] || {};
-          return '<div class="st-liqp"><p class="st-liqp__n"><i class="st-sw" style="background:' + p.hex + '"></i>' + esc(pn(p)) + ' <span class="st-fe-out" id="wn-fe-' + i + "-" + id + '"></span></p><div class="st-grid2">' +
-            (cf.we ? '<label class="field"><span class="field__label">Catholyte WE (μM)</span><input class="input" inputmode="decimal" data-wc="' + id + '" data-side="we" value="' + esc(cc.we || "") + '"></label>' : "") +
-            (cf.ce ? '<label class="field"><span class="field__label">Anolyte CE (μM)</span><input class="input" inputmode="decimal" data-wc="' + id + '" data-side="ce" value="' + esc(cc.ce || "") + '"></label>' : "") + '</div></div>'; }).join("") +
+        (function () {
+          function f(id) { var p = C.P(id), cc = (L.c || {})[id] || {};
+            return '<div class="st-liqp"><p class="st-liqp__n"><i class="st-sw" style="background:' + p.hex + '"></i>' + esc(pn(p)) + ' <span class="st-fe-out" id="wn-fe-' + i + "-" + id + '"></span></p><div class="st-grid2">' +
+              (cf.we ? '<label class="field"><span class="field__label">Catholyte WE (μM)</span><input class="input" inputmode="decimal" data-wc="' + id + '" data-side="we" value="' + esc(cc.we || "") + '"></label>' : "") +
+              (cf.ce ? '<label class="field"><span class="field__label">Anolyte CE (μM)</span><input class="input" inputmode="decimal" data-wc="' + id + '" data-side="ce" value="' + esc(cc.ce || "") + '"></label>' : "") + '</div></div>'; }
+          var sp = split(S.liqIds, MAIN_LIQ, function (id) { var cc = (L.c || {})[id] || {}; return String(cc.we || "").trim() !== "" || String(cc.ce || "").trim() !== ""; });
+          return '<p class="gc-hint">Blank = not measured (stays blank); enter 0 if not detected.</p>' + sp[0].map(f).join("") + fold(sp[1].map(f).join(""), sp[1].length, "liquid products");
+        })() +
         '<p class="st-injtot" id="wn-tot-' + i + '"></p></details>';
     }).join("");
   }
@@ -230,7 +245,7 @@
       var el = $("wn-el-" + w.w); if (el) el.innerHTML = "Elapsed from t₀: <b>" + Math.round(w.elS) + " s</b> (" + w.tH.toFixed(3) + " h, " + (w.logged ? "logged" : "planned") + ")" + (w.logged ? " · planned " + Math.round(w.elPlan) + " s" : "");
       var qi = $("wn-q-" + w.w); if (qi) qi.placeholder = "blank → " + (isFinite(w.Qcum) && !isFinite(w.Qcm) ? sig(w.Qcum, 5) + " C from |I|·t" : "|I|·t");
       h.textContent = C.fmtClock(w.ms, true) + " · " + Math.round(w.elS) + " s · V before: " + (cf.we ? "WE " + sig(w.Vw, 4) + " mL" : "") + (cf.we && cf.ce ? ", " : "") + (cf.ce ? "CE " + sig(w.Vc, 4) + " mL" : "") + " · Q_k " + sig(w.Qcum, 4) + " C (interval " + sig(w.Q, 4) + " C, " + w.Qsrc + ")";
-      S.liqIds.forEach(function (id) { var e = $("wn-fe-" + w.w + "-" + id); if (e) e.textContent = isFinite(w.feCum[id]) ? "cum. " + f2(w.feCum[id]) + " % · int. " + f2(w.fe[id]) + " % · N " + sig(w.N[id].tot, 4) + " μmol" : ""; });
+      S.liqIds.forEach(function (id) { var e = $("wn-fe-" + w.w + "-" + id); if (e) e.textContent = isFinite(w.feCum[id]) ? "cum. " + f2(w.feCum[id]) + " % · int. " + f2(w.fe[id]) + " % · j " + sig(w.j[id], 3) + " mA cm⁻² · N " + sig(w.N[id].tot, 4) + " μmol" : "n = " + C.nE(id); });
       $("wn-sum-" + w.w).textContent = isFinite(w.totCum) ? "Σ cum. " + f2(w.totCum) + " %" : "";
       var prevMissing = w.w > 0 && !M.wins[w.w - 1].has;
       $("wn-tot-" + w.w).innerHTML = isFinite(w.totCum) ? "Σ liquid FE: cumulative <b>" + f2(w.totCum) + " %</b> · interval <b>" + f2(w.tot) + " %</b>" : (w.has && prevMissing ? '<span class="st-warn-t">An earlier sample has no data, so the amount it removed is unknown.</span>' : '<span class="st-muted">No concentrations yet.</span>');
@@ -306,7 +321,8 @@
     el.innerHTML = s + leg;
   }
   function renderCharts() {
-    var gp = S.gasIds.map(C.P), lp = S.liqIds.map(C.P);
+    var gp = S.gasIds.filter(function (id) { return M.blocks.some(function (b) { return b.fe[id] && b.fe[id].n > 0; }); }).map(C.P),
+      lp = S.liqIds.filter(function (id) { return M.wins.some(function (w) { return isFinite(w.fe[id]); }); }).map(C.P);
     stacked($("ch-gas"), M.blocks.map(function (b) { var v = {}; S.gasIds.forEach(function (id) { v[id] = b.fe[id].m; }); return { label: "B" + (b.b + 1), v: v, sd: b.tot.sd }; }), gp, "Gas block (whisker = SD of Σ FE)", "Stacked gas FE by block");
     var sm = S.liqMode === "sample";
     stacked($("ch-liq"), M.wins.map(function (w) { var v = {}; S.liqIds.forEach(function (id) { v[id] = w.fe[id]; }); return { label: (sm ? "S" : "W") + (w.w + 1), v: v }; }), lp, sm ? "Interval ending at sample k" : "Electrolyte window", sm ? "Interval liquid FE by sample" : "Liquid FE by window");
