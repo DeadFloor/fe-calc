@@ -154,16 +154,17 @@
   /* Schema 2 (v1.5.1): liquid sampling interval liqH (default 2 h) drives the default swaps; exFirst toggles the
      default exclusion of the first injection after each swap; swaps may carry pinned: true (planned time set by hand). */
   var OLD_DEFAULT_SWAPS = ["2026-11-26T16:08:55", "2026-11-26T21:52:07", "2026-11-27T03:56:46"];
+  /* skip: true = this sample was not taken (v1.6.4): no withdrawal, not part of the mass balance */
   function blankSwap(planned) { return { planned: planned || "", actual: "", salt: false, note: "" }; }
   function defaults() {
     var d = {
-      schema: 5, runName: "", notes: "",
+      schema: 6, runName: "", notes: "",
       I_mA: "", area: "1", flow: "20", gasRef: "std", T: "298.15", P: "101325",
       pH: "", eref: "agcl_sat", E0: "0.197", slopeMode: "0591", irMode: "ci", Ru: "", fComp: "0",
-      runStart: "2026-11-23T10:00:00", firstInj: "2026-11-23T10:15:00", interval: "1287", blockH: "4", runH: "24", liqH: "2", exFirst: false, exInj1: true,
+      runStart: "2026-11-23T10:00:00", firstInj: "2026-11-23T10:15:00", interval: "1287", blockH: "4", runH: "12", liqH: "1", exFirst: false, exInj1: true, vMin: "5",
       liqMode: "sample", sampCh: "both", V0w: "18", V0c: "18", vsW: "1", vsC: "1", sampRep: false,
       swaps: [],
-      final: { planned: "2026-11-24T10:00:00", actual: "", salt: false, note: "" },
+      final: { planned: "2026-11-23T22:00:00", actual: "", salt: false, note: "" },
       gasIds: DEFAULT_GAS.slice(), liqIds: DEFAULT_LIQ.slice(),
       inj: {}, liq: {}, h2Thresh: "5", guardS: "300"
     };
@@ -177,10 +178,10 @@
   function isSample(st) { return !!st && st.liqMode === "sample"; }
   function hasLiqData(L) {
     if (!L) return false;
-    if (["Vw", "Vc", "Qm"].some(function (k) { return L[k] != null && String(L[k]).trim() !== ""; })) return true;
+    if (["Vw", "Vc", "Qm", "Qcum"].some(function (k) { return L[k] != null && String(L[k]).trim() !== ""; })) return true;
     return Object.keys(L.c || {}).some(function (id) { var c = L.c[id] || {}; return [c.we, c.ce].some(function (v) { return v != null && String(v).trim() !== ""; }); });
   }
-  function swapHasData(s) { return !!(s && (String(s.actual || "").trim() || s.pinned || s.salt || String(s.note || "").trim())); }
+  function swapHasData(s) { return !!(s && (String(s.actual || "").trim() || s.pinned || s.salt || s.skip || String(s.note || "").trim())); }
   /* Fill fields missing from older records (schema 1, v1.5.0) without changing their swaps or data. */
   function migrate(st) {
     var d = defaults(), o = Object.assign({}, st);
@@ -188,6 +189,7 @@
     if (o.liqH == null || o.liqH === "") o.liqH = (o.schema || 1) < 2 ? "6" : d.liqH; /* v1.5.0 records were planned on 6 h windows */
     if (o.liqMode !== "sample" && o.liqMode !== "swap") o.liqMode = (o.schema || 1) < 3 ? "swap" : d.liqMode; /* v1.5.x records were swap runs */
     SAMP_KEYS.forEach(function (k) { if (o[k] == null) o[k] = d[k]; });
+    if (o.vMin == null || o.vMin === "") o.vMin = d.vMin;
     if (o.exFirst == null) o.exFirst = o.liqMode === "swap";
     if (o.exInj1 == null) o.exInj1 = (o.schema || 1) >= 4; /* v1.6.1: pre-1.6.1 records keep their block averages (toggle off) */
     if (!Array.isArray(o.swaps)) o.swaps = d.swaps;
@@ -199,7 +201,7 @@
       o.gasIds = DEFAULT_GAS.filter(function (id) { return true; }); o.liqIds = DEFAULT_LIQ.slice();
       if (o.irMode !== "manual" && o.irMode !== "none") o.irMode = "ci";
     }
-    o.schema = 5;
+    o.schema = 6;
     return o;
   }
   /* The untouched v1.5.0 default plan (3 planned 6 h swaps, nothing logged, no liquid data). */
@@ -247,6 +249,7 @@
     if (!(iv > 0)) out.errors.push("Injection interval must be > 0 s.");
     if (!(bl > 0)) out.errors.push("Gas block length must be > 0 h.");
     if (!(rl > 0)) out.errors.push("Run length must be > 0 h.");
+    else if (rl < 3600 - 1e-6 || rl > 48 * 3600 + 1e-6) out.errors.push("Run length must be between 1 and 48 h.");
     if (out.errors.length) return out;
     var tEnd = t0 + rl * 1000; out.tEnd = tEnd;
     if (t1 < t0) out.errors.push("First injection is before the run start.");
@@ -266,30 +269,31 @@
     evs.forEach(function (e) {
       var pl = parseSGT(e.src.planned), ac = parseSGT(e.src.actual);
       e.planned = pl; e.actual = ac; e.logged = isFinite(ac); e.ms = isFinite(ac) ? ac : pl; e.el = (e.ms - t0) / 1000;
-      e.salt = !!e.src.salt; e.note = e.src.note || "";
+      e.salt = !!e.src.salt; e.note = e.src.note || ""; e.skip = smp && e.type === "swap" && !!e.src.skip;
       if (!isFinite(e.ms)) { out.errors.push(e.label + ": time is not valid."); return; }
       if (e.ms <= prev) out.errors.push(e.label + " (" + fmtClock(e.ms) + ") must be after the previous change.");
       if (e.ms > tEnd + 1e-6 && e.type === "swap") out.warnings.push(e.label + " is after the run end.");
       prev = e.ms;
       e.near = out.injections.filter(function (j) { return Math.abs(j.ms - e.ms) < guard * 1000; }).map(function (j) { return { k: j.k, dt: (e.ms - j.ms) / 1000 }; });
-      if (e.near.length && e.type === "swap") out.warnings.push(e.label + " at " + fmtClock(e.ms, true) + " is within " + Math.round(guard / 60) + " min of injection " + e.near.map(function (n) { return "#" + n.k; }).join(", ") + ".");
+      if (e.near.length && e.type === "swap" && !e.skip) out.warnings.push(e.label + " at " + fmtClock(e.ms, true) + " is within " + Math.round(guard / 60) + " min of injection " + e.near.map(function (n) { return "#" + n.k; }).join(", ") + ".");
       e.firstAfter = null; e.before = null;
       for (var q = 0; q < out.injections.length; q++) { if (out.injections[q].ms <= e.ms) e.before = out.injections[q].k; else { if (e.type === "swap") e.firstAfter = out.injections[q].k; break; } }
       e.pinned = !!e.src.pinned;
       var lh = pnum(st.liqH); e.nominal = e.type === "swap" && lh > 0 ? t0 + (e.idx + 1) * lh * 3600e3 : (e.type === "final" ? tEnd : NaN);
-      if (e.firstAfter && st.exFirst !== false) out.defaultEx[e.firstAfter] = e.label;
+      if (e.firstAfter && st.exFirst !== false && !e.skip) out.defaultEx[e.firstAfter] = e.label;
     });
     out.events = evs;
     /* v1.6.1: optional default exclusion of injection #1 (first GC injection of the run) */
     if (st.exInj1 !== false && out.injections.length && !out.defaultEx[1]) out.defaultEx[1] = "the run start";
     if (smp) {
-      var cf = sampCfg(st), K = evs.length;
+      var cf = sampCfg(st), K = evs.filter(function (e) { return !e.skip; }).length, vmin = pnum(st.vMin); if (!isFinite(vmin)) vmin = 5;
       [["we", "catholyte (WE)", cf.V0w, cf.vsW], ["ce", "anolyte (CE)", cf.V0c, cf.vsC]].forEach(function (x) {
         if (!cf[x[0]]) return;
         if (!(x[2] > 0)) out.errors.push("Initial " + x[1] + " volume V0 must be > 0 mL.");
         else if (!(x[3] > 0)) out.errors.push("Sample volume v_s for the " + x[1] + " must be > 0 mL.");
-        else if (!cf.rep && x[2] - (K - 1) * x[3] <= 0) out.errors.push("The " + x[1] + " runs dry: V0 " + x[2] + " mL − " + (K - 1) + " × " + x[3] + " mL ≤ 0 before sample " + K + ".");
-        else if (!cf.rep && x[2] - (K - 1) * x[3] < 0.5 * x[2]) out.warnings.push("The " + x[1] + " drops to " + +(x[2] - (K - 1) * x[3]).toFixed(3) + " mL before sample " + K + " (" + Math.round((K - 1) * x[3] / x[2] * 100) + " % withdrawn). Check the electrolyte still covers the electrode/membrane.");
+        else if (!cf.rep && x[2] - (K - 1) * x[3] <= 0) out.errors.push("The " + x[1] + " runs dry: V0 " + x[2] + " mL − " + (K - 1) + " × " + x[3] + " mL ≤ 0 before the last sample (" + K + " samples). Use a longer sampling interval, a smaller v_s or a larger V0.");
+        else if (!cf.rep && x[2] - (K - 1) * x[3] < vmin) out.warnings.push("The " + x[1] + " drops to " + +(x[2] - (K - 1) * x[3]).toFixed(3) + " mL before the last sample, below the " + vmin + " mL minimum. Fewer samples, a smaller v_s or a larger V0 needed.");
+        else if (!cf.rep && x[2] - (K - 1) * x[3] < 0.5 * x[2]) out.warnings.push("The " + x[1] + " drops to " + +(x[2] - (K - 1) * x[3]).toFixed(3) + " mL before the last sample (" + Math.round((K - 1) * x[3] / x[2] * 100) + " % withdrawn). Check the electrolyte still covers the electrode/membrane.");
       });
     }
     if (out.errors.length) return out;
@@ -333,7 +337,7 @@
       slots.forEach(function (sl, j) { if (used[j]) return; var d = Math.abs(parseSGT(sl.planned) - c.t); if (d < bd) { bd = d; best = j; } });
       if (best < 0) { lost.push((isSample(st) ? "Sample " : "Swap ") + (c.i + 1)); return; }
       used[best] = 1; var sl = slots[best];
-      sl.actual = c.x.actual || ""; sl.salt = !!c.x.salt; sl.note = c.x.note || "";
+      sl.actual = c.x.actual || ""; sl.salt = !!c.x.salt; sl.note = c.x.note || ""; if (c.x.skip) sl.skip = true;
       if (c.pin) { sl.planned = c.x.planned; sl.pinned = true; }
       if (oldLiq[c.i]) liq[best] = oldLiq[c.i];
     });
@@ -458,9 +462,12 @@
   }
   function liquidSamples(st, sch, c) {
     c = c || cond(st);
-    var cfg = sampCfg(st), out = [], prev = null, Qcum = 0;
+    var cfg = sampCfg(st), out = [], prev = null, Qcum = 0, kk = 0, lastMs = sch.t0;
     sch.events.forEach(function (e, i) {
-      var L = (st.liq || {})[i] || {}, startMs = i ? sch.events[i - 1].ms : sch.t0, dt = (e.ms - startMs) / 1000, k = i + 1;
+      /* v1.6.4: a sample marked "not taken" withdraws nothing and is left out of the mass balance (zero-width placeholder keeps indices) */
+      if (e.skip) { out.push({ w: i, k: null, skip: true, label: e.label, logged: e.logged, ms: e.ms, startMs: e.ms, endMs: e.ms, dt: 0, tStart: (e.ms - sch.t0) / 3600e3, tEnd: (e.ms - sch.t0) / 3600e3, tMid: (e.ms - sch.t0) / 3600e3, tH: (e.ms - sch.t0) / 3600e3, elS: (e.ms - sch.t0) / 1000, elPlan: (e.planned - sch.t0) / 1000, elAct: NaN, has: false, hasP: {}, c: {}, rem: {}, N: {}, feCum: {}, fe: {}, j: {}, tot: NaN, totCum: NaN, Q: 0, Qcum: Qcum, any: false }); return; }
+      kk++;
+      var L = (st.liq || {})[i] || {}, startMs = lastMs, dt = (e.ms - startMs) / 1000, k = kk; lastMs = e.ms;
       /* v1.6.1: optional measured cumulative charge from t0 (Gamry Echem Analyst, sign ignored) overrides Q_{k−1} + |I|·Δt */
       var Qc = c.IA * dt, Qcm = Math.abs(pnum(L.Qcum)), Qprev = Qcum, hasQc = isFinite(Qcm) && Qcm > 0;
       Qcum = hasQc ? Qcm : Qprev + Qc; var Q = Qcum - Qprev, Qm = NaN;
@@ -495,6 +502,27 @@
       out.push(o); prev = o;
     });
     return out;
+  }
+  /* v1.6.4 re-plan of a sampling run in progress (e.g. 24 h / 2 h → 12 h / 1 h): logged sample times, notes, ticks,
+     hand-set times, liquid data and every injection entry are kept (injections are indexed by k, t0/first/interval unchanged);
+     only unlogged planned sample times are recomputed. New slots planned before skipBefore that the old plan did not have
+     and that carry no data are marked "not taken" (skip). Returns null (nothing changed) if any annotated sample or liquid
+     data would fall after the new run end or could not be placed. */
+  function replan(st, runH, liqH, skipBefore) {
+    var o = JSON.parse(JSON.stringify(st)), t0 = parseSGT(o.runStart), newEnd = t0 + pnum(runH) * 3600e3, nOld = (o.swaps || []).length;
+    var late = (o.swaps || []).some(function (x, i) {
+      var t = parseSGT(x.actual); if (!isFinite(t)) t = parseSGT(x.planned);
+      return (swapHasData(x) || hasLiqData((o.liq || {})[i])) && !(t < newEnd);
+    });
+    if (late || swapHasData(o.final) && String(o.final.actual || "").trim() || hasLiqData((o.liq || {})[nOld])) return null;
+    var oldPlanned = {}; (o.swaps || []).forEach(function (x) { oldPlanned[x.planned] = 1; });
+    o.runH = String(runH); o.liqH = String(liqH);
+    var r = regenSwaps(o); if (!r || r.lost.length) return null;
+    o.swaps = r.swaps; o.liq = r.liq;
+    if (!o.final.pinned) o.final.planned = toInputSGT(newEnd);
+    var sk = parseSGT(skipBefore), skipped = [];
+    if (isFinite(sk)) o.swaps.forEach(function (x, i) { if (!swapHasData(x) && !hasLiqData(o.liq[i]) && !oldPlanned[x.planned] && parseSGT(x.planned) < sk) { x.skip = true; skipped.push(i); } });
+    return { st: o, skipped: skipped };
   }
 
   /* ---- stability check ----
@@ -682,7 +710,7 @@
     meta("t1", "First injection (SGT)", fmtISO(parseSGT(st.firstInj)), "UTC+8", "");
     meta("iv", "Injection interval", num(st.interval), "s", "t_k = t_first + (k − 1)·interval", "0.###");
     meta("bl", "Gas block length", num(st.blockH), "h", "block = floor((t_k − t0)/block length)", "0.##");
-    meta("rl", "Run length", num(st.runH), "h", "", "0.##");
+    meta("rl", "Run duration", num(st.runH), "h", "Run end = t0 + duration (" + fmtISO(sch.tEnd) + " SGT); injections up to the run end only (" + sch.injections.length + ").", "0.##");
     meta("liqMode", "Liquid mode", smp ? "Sampling" : "Swap", "", smp ? "Liquid samples (v_s per sampled chamber) withdrawn for headspace GC (HSGC); the electrolyte stays in the cell, so liquid products accumulate (see Liquid_samples)." : "Electrolyte swapped at each event; liquid FE per swap-to-swap window (see Liquid_windows).");
     meta("liqH", "Liquid sampling interval", num(st.liqH), "h", (smp ? "Default sample times" : "Default swaps") + ": for each nominal mark t0 + k·interval (k = 1 … run/interval − 1), the midpoint of the GC gap containing the mark; " + (smp ? "last sample" : "final collection") + " at the run end. " + (smp ? sch.events.length + " samples (" + (sch.events.length - 1) + " mid-run + final)." : sch.events.filter(function (e) { return e.type === "swap"; }).length + " swaps + final = " + sch.windows.length + " liquid windows."), "0.##");
     if (smp) {
@@ -692,6 +720,8 @@
       meta("V0c", "Initial anolyte volume V0,CE", isFinite(cfg.V0c) ? cfg.V0c : null, "mL", "Volume at t0.", "0.00");
       meta("vsW", "Sample volume v_s,WE", isFinite(cfg.vsW) ? cfg.vsW : null, "mL", "Withdrawn from the catholyte at each sample.", "0.000");
       meta("vsC", "Sample volume v_s,CE", isFinite(cfg.vsC) ? cfg.vsC : null, "mL", "Withdrawn from the anolyte at each sample.", "0.000");
+      meta("vMin", "Minimum chamber volume (warning)", num(st.vMin), "mL", "Warn when a chamber would drop below this before the last sample.", "0.0");
+      meta("skipN", "Samples marked not taken", sch.events.filter(function (e) { return e.skip; }).map(function (e) { return e.label; }).join(", ") || "none", "", "Not withdrawn; left out of Liquid_samples and of the mass balance (V_k counts only samples taken).");
       meta("rep", "Withdrawn volume replaced with fresh electrolyte (1 = yes)", cfg.rep ? 1 : 0, "", cfg.rep ? "V_k = V0 for every sample." : "No replacement: V_k = V0 − (k − 1)·v_s.", "0");
     }
     meta("exFirst", "Exclude first injection after each " + evW, st.exFirst === false ? "No" : "Yes", "", "Default exclusions per gas block: " + (sch.exPerBlock || []).map(function (n, i) { return "B" + (i + 1) + " " + n; }).join(", ") + ". Manual per-injection overrides apply on top.");
@@ -806,7 +836,7 @@
     }
     function buildSamplesSheet() {
       /* one row per sample; every derived cell is a live formula on the inputs (t, Q measured, c) and Meta_notes */
-      L.k = shL.col("Sample #", "0", 8); L.ev = shL.col("Sample", "@", 16); L.clk = shL.col("Clock (SGT)", "@", 20);
+      L.k = shL.col("Sample # k (taken)", "0", 9); L.ev = shL.col("Sample", "@", 16); L.clk = shL.col("Clock (SGT)", "@", 20);
       L.ep = shL.col("elapsed_s planned from t0 (s)", "0", 11); L.ea = shL.col("elapsed_s logged from t0 (s)", "0", 11); L.ts = shL.col("elapsed_s used (s)", "0", 11); L.th = shL.col("t (h)", "0.000", 9);
       L.dt = shL.col("Δt since previous sample (s)", "0", 11); L.I = shL.col("|I| (mA)", "0.000", 9); L.Qc = shL.col("Q interval = |I|·Δt (C)", "0.00", 11); L.Qm = shL.col("Q_cum measured from t0, |Q| (C)", "0.00", 12);
       L.Qk = shL.col("Q_cum used, Q_k (C)", "0.00", 11); L.Q = shL.col("Q interval = Q_k − Q_k−1 (C)", "0.00", 11);
@@ -820,7 +850,7 @@
         L.rw[p.id] = shL.col("Removed so far " + d + " WE Σ c_j·v_s (μmol)", "0.0000"); L.rc[p.id] = shL.col("Removed so far " + d + " CE Σ c_j·v_s (μmol)", "0.0000");
         L.Nw[p.id] = shL.col("N_k " + d + " WE (μmol)", "0.0000"); L.Nc[p.id] = shL.col("N_k " + d + " CE (μmol)", "0.0000"); L.Nt[p.id] = shL.col("N_k " + d + " total (μmol)", "0.0000"); });
       function v(x) { return isFinite(x) ? x : ""; }
-      wins.forEach(function (w, i) {
+      wins.filter(function (w) { return !w.skip; }).forEach(function (w, i) {
         var n = i + 2, pv = n - 1; lRow[w.w] = n;
         shL.set(L.k + n, w.k); shL.set(L.ev + n, w.label + (w.logged ? " (logged)" : " (planned)")); shL.set(L.clk + n, fmtISO(w.ms));
         shL.set(L.ep + n, isFinite(w.elPlan) ? Math.round(w.elPlan * 1000) / 1000 : null); shL.set(L.ea + n, isFinite(w.elAct) ? Math.round(w.elAct * 1000) / 1000 : null);
@@ -852,7 +882,7 @@
         shL.set(L.tot + n, fi.length ? Fm("IF(COUNT(" + fi.join(",") + ')=0,"",SUM(' + fi.join(",") + "))", v(w.tot)) : null);
       });
       shL.finish(); shL.ws.views = [{ state: "frozen", xSplit: 2, ySplit: 1 }];
-      wins.forEach(function (w, i) { [L.tc, L.tot].forEach(function (Lc) { var x = shL.ws.getCell(Lc + (i + 2)); x.font = { name: "Calibri", size: 10, bold: true }; }); });
+      wins.filter(function (w) { return !w.skip; }).forEach(function (w, i) { [L.tc, L.tot].forEach(function (Lc) { var x = shL.ws.getCell(Lc + (i + 2)); x.font = { name: "Calibri", size: 10, bold: true }; }); });
     }
 
     /* ---------- Stability_summary ---------- */
@@ -955,7 +985,7 @@
   }
 
   var API = { R: R, F: F, PRESETS: PRESETS, PRESET_ORDER: PRESET_ORDER, EREF: EREF, CUSTOM_HEX: CUSTOM_HEX, prodDisplay: prodDisplay, prodSym: prodSym, P: P, isCarbon: isCarbon,
-    molarFlow: molarFlow, fe: fe, neFromFormula: neFromFormula, nE: nE, liquidSamples: liquidSamples, sampCfg: sampCfg, isSample: isSample, isUntouchedSwapPlan: isUntouchedSwapPlan, isOldStartUnlogged: isOldStartUnlogged, shiftStart: shiftStart, feLiquid: feLiquid, ruUnc: ruUnc, eCorr: eCorr, nernstSlope: nernstSlope, eRhe: eRhe, pnum: pnum, mstat: mstat,
+    molarFlow: molarFlow, fe: fe, neFromFormula: neFromFormula, nE: nE, liquidSamples: liquidSamples, sampCfg: sampCfg, isSample: isSample, isUntouchedSwapPlan: isUntouchedSwapPlan, replan: replan, isOldStartUnlogged: isOldStartUnlogged, shiftStart: shiftStart, feLiquid: feLiquid, ruUnc: ruUnc, eCorr: eCorr, nernstSlope: nernstSlope, eRhe: eRhe, pnum: pnum, mstat: mstat,
     parseSGT: parseSGT, toInputSGT: toInputSGT, fmtISO: fmtISO, fmtClock: fmtClock, fmtDur: fmtDur,
     defaults: defaults, migrate: migrate, isOldDefaultPlan: isOldDefaultPlan, regenSwaps: regenSwaps, autoSwapsDetail: autoSwapsDetail, hasLiqData: hasLiqData, OLD_DEFAULT_SWAPS: OLD_DEFAULT_SWAPS, buildSchedule: buildSchedule, autoSwaps: autoSwaps, reanchor: reanchor, cond: cond, eChain: eChain,
     computeInjections: computeInjections, blockStats: blockStats, liquidWindows: liquidWindows, stabilityCheck: stabilityCheck, overlapW: overlapW, blockEdges: blockEdges, computeAll: computeAll,

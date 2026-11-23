@@ -83,7 +83,7 @@
           <label class="field"><span class="field__label">Run start t₀ (SGT)</span><input class="input" type="datetime-local" step="1" data-s="runStart"></label>
           <label class="field"><span class="field__label">First injection (SGT)</span><input class="input" type="datetime-local" step="1" data-s="firstInj"></label>
           <label class="field"><span class="field__label">Injection interval (s)</span><input class="input" inputmode="decimal" data-s="interval"><span class="field__help">Measured GC cycle; default 1287 s.</span></label>
-          <label class="field"><span class="field__label">Run length (h)</span><input class="input" inputmode="decimal" data-s="runH"></label>
+          <label class="field"><span class="field__label">Run duration (h)</span><input class="input" inputmode="decimal" data-s="runH"><span class="field__help">1–48 h (default 12 h). Injections, samples and blocks follow it.</span></label>
           <div class="field"><span class="field__label">Final collection</span><span class="st-static" id="st-final-at">—</span><span class="field__help">At the run end.</span></div>
           <label class="field"><span class="field__label">Gas block length (h)</span><input class="input" inputmode="decimal" data-s="blockH"></label>
           <label class="field"><span class="field__label">Liquid sampling interval (h)</span><input class="input" inputmode="decimal" data-s="liqH"><span class="field__help"><span class="m-sample">Default sample times every interval, placed mid-gap; logged samples are kept when it changes.</span><span class="m-swap">Default swaps every interval, placed mid-gap; logged swaps are kept when it changes.</span></span></label>
@@ -123,6 +123,7 @@
               <label class="field st-ch-ce"><span class="field__label">Initial anolyte (CE) volume V₀ (mL)</span><input class="input" inputmode="decimal" data-s="V0c"></label>
               <label class="field st-ch-ce"><span class="field__label">Anolyte (CE) sample volume (mL)</span><input class="input" inputmode="decimal" data-s="vsC"></label>
             </div>
+            <label class="field"><span class="field__label">Minimum chamber volume (mL)</span><input class="input" inputmode="decimal" data-s="vMin"><span class="field__help">Warn if a chamber would drop below this before the last sample.</span></label>
             <label class="st-check"><input type="checkbox" id="st-samprep"><span>Withdrawn volume replaced with fresh electrolyte</span></label>
             <p class="gc-hint" id="st-samp-hint"></p>
           </div>

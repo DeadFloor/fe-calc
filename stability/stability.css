@@ -141,3 +141,6 @@ details.st-swap[open] > *:not(summary) { margin-top: 8px; }
 .st-seg3 .seg__btn { flex: 1 1 30%; min-width: 0; white-space: normal; line-height: 1.15; padding: 4px 6px; }
 .st-more > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--color-navy-2); font-weight: 600; }
 .st-kv b small { font-weight: 400; color: var(--color-ink-muted); }
+
+.st-win--skip { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; min-height: 44px; padding: 8px 12px; border: 1px dashed var(--color-border); border-radius: var(--radius-md); }
+.st-replan { margin: 8px 0; }

@@ -169,14 +169,25 @@ Files: `manifest.webmanifest`, `sw.js`, `pwa.js`, `version.js`, `icons/`.
 - **Downloads:** on touch devices or in the installed app, exports use the Web Share API with files (Save to Files / Drive / email);
   otherwise a normal download is used.
 
-## Stability test page (v1.6.2) — `stability/`
-Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/index.html` (+ `stability.css`, `stability.js`,
+## Stability test page (v1.6.4) — `stability/`
+Phone-first page for a chronopotentiometry (CP) stability run: `stability/index.html` (+ `stability.css`, `stability.js`,
 `stability-core.js`). Linked from the main footer. Reuses `design-tokens.css`, `styles.css`, `version.js`, `pwa.js`
 (now accepts `data-sw` / `data-scope` on its script tag) and `vendor/exceljs.min.js`. All clock times are Singapore time (UTC+8).
 
 - **Schedule:** t_k = t_first + (k − 1)·interval (default 1287 s, editable; re-anchor to the actual time of injection #k);
   block = floor((t_k − t0)/block length). Defaults (t0 Thu 26 Nov 2026 10:00, first injection 10:15, 4 h blocks, 24 h):
   67 injections, blocks 1–11, 12–22, 23–33, 34–45, 46–56, 57–67, last Fri 09:50:42.
+- **v1.6.4 (12 h run):** "Run duration (h)" editable, 1–48 h, default 12 h: Mon 23 Nov 10:00 → 22:00 SGT, first injection 10:15,
+  1287 s → 33 injections (computed), last Mon 21:41:24; 4 h blocks 1–11, 12–22, 23–33. HSGC sampling every 1 h (default):
+  11 mid-gap samples 11:08:37, 11:51:31, 12:55:52, 14:00:13, 15:04:34, 16:08:55, 16:51:49, 17:56:10, 19:00:31, 20:04:52, 21:09:13 +
+  final 22:00 = 12 samples, 1 mL from each chamber, 18 → 7 mL before the final. Volume check per chamber: error if V ≤ 0
+  ("runs dry"), warning below the editable "Minimum chamber volume" (default 5 mL), else warning above 50 % withdrawn.
+  Per-sample "Not taken" flag: the sample withdraws nothing and is left out of the mass balance and the Liquid_samples sheet
+  (the next taken sample spans the whole interval). Re-plan on load: a sampling-mode autosave with t0 Mon 23 Nov 10:00 and
+  24 h / 2 h becomes 12 h / 1 h via `replan()`; every injection entry, logged sample time, note, concentration and Q is kept
+  (logged samples keep their actual times and move to the identical 1 h slot); new slots before 12:54 (plan change) without data
+  are marked not taken; refused (kept as is, with a notice) if any data would fall after the new end. Meta_notes lists run
+  duration, sampling interval, minimum volume and samples not taken. Older notes below describe the 24 h layout.
 - **v1.6.1/1.6.2:** default run Mon 23 Nov 2026 10:00 → Tue 24 Nov 10:00 SGT (same relative schedule; an unlogged autosave on the old
   Thu 26 Nov default moves automatically); "Run start t₀" card at the top (picker + "Set run start to now"; the first injection keeps its
   offset). "Exclude first GC injection of the run (#1)" (default on; pre-1.6.1 records off). Per sample: elapsed seconds from t₀
@@ -218,4 +229,4 @@ Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/i
   the .DTA trace is kept in IndexedDB only; backup/restore as .json.
 - **Export:** sheets `E_t`, `GC_injections`, `GC_block_avg`, `Liquid_windows` (one row per window), `Stability_summary`, `Schedule` (injections, swaps with nominal mark, injections either side and excluded injection), `Meta_notes`;
   flat, one header row with units, no merges, header frozen, live formulas with cached results.
-- **Tests:** `node test-stability.js` (incl. sampling mass balance: hand example, replacement on/off, dilution check, 6-sample case); `node make-sample-stability.js` writes `sample-stability-export.xlsx` (labelled example data).
+- **Tests:** `node test-stability.js` (incl. 12 h defaults, volume limits, 1–48 h bounds, re-plan with logged data, sampling mass balance: hand example, replacement on/off, dilution check, 6-sample case); `node make-sample-stability.js` writes `sample-stability-export.xlsx` (labelled example data).
