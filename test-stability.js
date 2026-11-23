@@ -25,13 +25,15 @@ Object.keys(S.PRESETS).forEach(function (id) {
 });
 
 /* v1.6.0: new records default to sampling mode; sections 1–4 test the (still supported) swap mode explicitly. */
-function SW() { var d = S.defaults(); d.liqMode = "swap"; d.exFirst = true; return d; }
+/* v1.6.1 moved the default start to Mon 23 Nov; the worked examples below keep the Thu 26 Nov dates (same relative schedule). */
+function on26(d) { d = S.shiftStart(d, "2026-11-26T10:00:00"); d.exInj1 = false; return d; }
+function SW() { var d = on26(S.defaults()); d.liqMode = "swap"; d.exFirst = true; return d; }
 var ND = S.defaults();
-ok(ND.liqMode === "sample" && ND.exFirst === false && ND.schema === 3 && ND.sampCh === "both" && ND.V0w === "18" && ND.V0c === "18" && ND.vsW === "1" && ND.vsC === "1" && ND.sampRep === false, "v1.6.0 defaults: sampling mode, both chambers, V0 18 mL, v_s 1 mL, no replacement, exclusion off");
+ok(ND.liqMode === "sample" && ND.exFirst === false && ND.schema === 4 && ND.sampCh === "both" && ND.V0w === "18" && ND.V0c === "18" && ND.vsW === "1" && ND.vsC === "1" && ND.sampRep === false, "v1.6.0 defaults: sampling mode, both chambers, V0 18 mL, v_s 1 mL, no replacement, exclusion off");
 
 /* --- 1. default schedule: 1287 s from 10:15 SGT, 4 h blocks, 2 h liquid sampling over 24 h --- */
 var st = SW(), sch = S.buildSchedule(st);
-ok(sch.ok && st.interval === "1287" && st.liqH === "2" && st.exFirst === true && st.schema === 3, "swap-mode defaults: 1287 s, 2 h liquid sampling, exclusion on, schema 2");
+ok(sch.ok && st.interval === "1287" && st.liqH === "2" && st.exFirst === true && st.schema === 4, "swap-mode defaults: 1287 s, 2 h liquid sampling, exclusion on, schema 2");
 ok(sch.injections.length === 67, "67 injections (got " + sch.injections.length + ")");
 ok(S.fmtClock(sch.injections[66].ms) === "Fri 27 Nov 09:50:42", "last injection Fri 09:50:42 (got " + S.fmtClock(sch.injections[66].ms) + ")");
 ok(near(sch.injections[0].el, 900) && near(sch.injections[1].el, 2187) && near(sch.injections[66].el, 85842), "elapsed t_k = 900 + (k−1)·1287 s");
@@ -93,7 +95,7 @@ var old = { schema: 1, I_mA: "50", runStart: "2026-11-26T10:00:00", firstInj: "2
   gasIds: ["H2", "CO"], liqIds: ["EtOH"], inj: { 1: { E: "-1.85", ppm: { H2: "3000" } } }, liq: {}, h2Thresh: "5", guardS: "300" };
 ok(S.isOldDefaultPlan(old), "untouched v1.5.0 plan detected");
 var mo = S.migrate(old), mso = S.buildSchedule(mo);
-ok(mo.schema === 3 && mo.liqMode === "swap" && mo.exFirst === true && mo.liqH === "6" && mo.swaps.length === 3 && mso.ok && mso.windows.length === 4 && JSON.stringify(Object.keys(mso.defaultEx).map(Number)) === "[18,34,51]", "migrated v1.5.0 record keeps its 3 swaps / 4 windows / exclusions 18, 34, 51");
+ok(mo.schema === 4 && mo.liqMode === "swap" && mo.exFirst === true && mo.liqH === "6" && mo.swaps.length === 3 && mso.ok && mso.windows.length === 4 && JSON.stringify(Object.keys(mso.defaultEx).map(Number)) === "[18,34,51]", "migrated v1.5.0 record keeps its 3 swaps / 4 windows / exclusions 18, 34, 51");
 var old2 = JSON.parse(JSON.stringify(old)); old2.swaps[0].actual = "2026-11-26T16:09:20"; old2.swaps[1].salt = true; old2.liq = { 0: { Vw: "15", Vc: "15", c: { EtOH: { we: "7000" } } } }; delete old2.liqH;
 var mo2 = S.migrate(old2), M2 = S.computeAll(mo2);
 ok(!S.isOldDefaultPlan(old2) && mo2.liqMode === "swap" && !S.isUntouchedSwapPlan(old2) && S.isUntouchedSwapPlan(old) && mo2.liqH === "6" && mo2.swaps[0].actual === "2026-11-26T16:09:20" && mo2.swaps[1].salt && M2.wins.length === 4 && isFinite(M2.wins[0].fe.EtOH), "edited v1.5.0 record loads unchanged (logged swap, salt tick, liquid FE)");
@@ -176,7 +178,7 @@ var bk = S.backupJSON([{ id: "stab-1", name: "x", createdAt: "2026-11-26T02:00:0
 ok(S.parseBackup(bk).length === 1 && JSON.parse(bk).format === "fecalc-stability-backup", "backup JSON round trip");
 
 /* --- 7. sampling mode (v1.6.0): 1 mL withdrawn per chamber, electrolyte stays, products accumulate --- */
-var sp = S.defaults(); sp.I_mA = "50"; sp.area = "1"; sp.liqIds = ["EtOH"]; var ssch = S.buildSchedule(sp);
+var sp = on26(S.defaults()); sp.I_mA = "50"; sp.area = "1"; sp.liqIds = ["EtOH"]; var ssch = S.buildSchedule(sp);
 ok(ssch.ok && ssch.events.length === 12 && ssch.events[0].label === "Sample 1" && ssch.events[11].label === "Sample 12 (final)" && S.fmtClock(ssch.events[11].ms) === "Fri 27 Nov 10:00:00", "sampling: 12 samples, last at run end Fri 10:00");
 ok(JSON.stringify(sp.swaps.map(function (x) { return x.planned; })) === JSON.stringify(EXP.map(function (x) { return x[1]; })), "sample times = same mid-gap placement as the 2 h swaps");
 ok(Object.keys(ssch.defaultEx).length === 0 && JSON.stringify(ssch.exPerBlock) === "[0,0,0,0,0,0]", "sampling: no default exclusions (toggle off)");
@@ -188,7 +190,7 @@ ok(ssch.warnings.length === 2 && ssch.warnings.every(function (w) { return /drop
    WE: V = 18, 17, 16 mL. N_WE,1 = 1000·18e-3 = 18 μmol; N_WE,2 = 1500·17e-3 + 1000·1e-3 = 25.5 + 1 = 26.5; N_WE,3 = 1800·16e-3 + (1 + 1.5) = 28.8 + 2.5 = 31.3
    CE: N_CE,1 = 1.8; N_CE,2 = 150·17e-3 + 0.1 = 2.65; N_CE,3 = 200·16e-3 + 0.25 = 3.45. N = 19.8, 29.15, 34.75 μmol.
    FE_cum,1 = 12·F·19.8e-6/360·100 = 6.3681 %; FE_int,2 = 12·F·(29.15 − 19.8)e-6/360·100 = 3.0072 %; FE_cum,3 = 12·F·34.75e-6/1080·100 = 3.7254 % */
-var hx = S.defaults(); hx.I_mA = "50"; hx.liqIds = ["EtOH"]; hx.runH = "6"; hx.blockH = "2"; hx.firstInj = "2026-11-26T10:15:00";
+var hx = on26(S.defaults()); hx.I_mA = "50"; hx.liqIds = ["EtOH"]; hx.runH = "6"; hx.blockH = "2"; hx.firstInj = "2026-11-26T10:15:00";
 hx.swaps = [{ planned: "2026-11-26T12:00:00", actual: "", salt: false, note: "" }, { planned: "2026-11-26T14:00:00", actual: "", salt: false, note: "" }]; hx.final = { planned: "2026-11-26T16:00:00", actual: "", salt: false, note: "" };
 hx.liq = { 0: { c: { EtOH: { we: "1000", ce: "100" } } }, 1: { c: { EtOH: { we: "1500", ce: "150" } } }, 2: { c: { EtOH: { we: "1800", ce: "200" } } } };
 var HX = S.computeAll(hx).wins, F12 = 12 * S.F;
@@ -216,7 +218,7 @@ var hw = JSON.parse(JSON.stringify(hx)); hw.sampCh = "we"; var HW = S.computeAll
 ok(near(HW[2].N.EtOH.tot, 31.3, 1e-9) && near(HW[2].Vc, 18), "catholyte-only: N = N_WE (31.3 μmol), CE not sampled (V stays 18 mL)");
 /* 7d. 6-sample case, constant production rate: if the cell makes r μmol per 2 h interval and all of it stays in the liquid,
    c_k = (k·r − Σ_{j<k} c_j·v_s·1e-3)/V_k ·1e3 → FE_int and FE_cum constant and equal to r·n·F/Q_int. */
-var s6 = S.defaults(); s6.I_mA = "50"; s6.liqIds = ["EtOH", "nPrOH"]; s6.runH = "12"; s6.firstInj = "2026-11-26T10:15:00"; s6.sampCh = "both";
+var s6 = on26(S.defaults()); s6.I_mA = "50"; s6.liqIds = ["EtOH", "nPrOH"]; s6.runH = "12"; s6.firstInj = "2026-11-26T10:15:00"; s6.sampCh = "both";
 s6.swaps = [1, 2, 3, 4, 5].map(function (h) { return { planned: S.toInputSGT(S.parseSGT("2026-11-26T10:00:00") + h * 7200e3), actual: "", salt: false, note: "" }; }); s6.final = { planned: "2026-11-26T22:00:00", actual: "", salt: false, note: "" };
 var rate = { EtOH: { we: 5, ce: 0.6 }, nPrOH: { we: 1.5, ce: 0.2 } }; s6.liq = {};
 ["EtOH", "nPrOH"].forEach(function (id) { ["we", "ce"].forEach(function (side) { var removed = 0;
@@ -236,8 +238,30 @@ var Ms = S.computeAll(s6); ok(Ms.chk.blocks.every(function (b) { return near(b.l
 var a151 = SW(); a151.schema = 2; delete a151.liqMode; a151.inj[1] = { E: "-1.85", ppm: { H2: "3000" } };
 ok(S.isUntouchedSwapPlan(a151), "1.5.1 autosave with only GC data counts as untouched (→ sampling)");
 var a151e = JSON.parse(JSON.stringify(a151)); a151e.swaps[0].actual = "2026-11-26T11:52:00"; ok(!S.isUntouchedSwapPlan(a151e) && S.migrate(a151e).liqMode === "swap" && S.migrate(a151e).exFirst === true, "1.5.1 record with a logged swap stays in swap mode");
-var sampleTable = Ms.sch && S.computeAll(sp).sch.events.map(function (e) { var nj = S.computeAll(sp).sch.injections.reduce(function (b, j) { var d = Math.abs(j.ms - e.ms) / 1000; return !b || d < b.d ? { k: j.k, d: d, s: (e.ms - j.ms) / 1000 } : b; }, null);
-  return { sample: e.label, SGT: S.fmtClock(e.ms, true), nearest: "#" + nj.k, offset_s: Math.round(nj.s), betweenInj: e.before ? "#" + e.before + "–#" + (e.firstAfter || "—") : "" }; });
+/* --- 8. v1.6.1: new default start, first-injection exclusion, elapsed seconds, cumulative Q override --- */
+var N1 = S.defaults(), NS = S.buildSchedule(N1);
+ok(N1.runStart === "2026-11-23T10:00:00" && N1.firstInj === "2026-11-23T10:15:00" && NS.injections.length === 67 && S.fmtClock(NS.tEnd) === "Tue 24 Nov 10:00:00" && S.fmtClock(NS.injections[66].ms) === "Tue 24 Nov 09:50:42", "default run Mon 23 Nov 10:00 → Tue 24 Nov 10:00 SGT, 67 injections, last Tue 09:50:42");
+ok(JSON.stringify(N1.swaps.map(function (x) { return x.planned.slice(11); })) === JSON.stringify(EXP.map(function (x) { return x[1].slice(11); })) && N1.swaps[0].planned === "2026-11-23T11:51:31" && N1.swaps[10].planned === "2026-11-24T07:52:43", "same relative sample times on the new dates (Mon 11:51:31 … Tue 07:52:43)");
+ok(N1.exInj1 === true && JSON.stringify(Object.keys(NS.defaultEx)) === '["1"]' && JSON.stringify(NS.exPerBlock) === "[1,0,0,0,0,0]", "first GC injection (#1) excluded by default, nothing else in sampling mode");
+var e1 = S.defaults(); e1.I_mA = "50"; e1.pH = "7"; e1.gasIds = ["H2"]; for (var q1 = 1; q1 <= 11; q1++) e1.inj[q1] = { E: String(q1 === 1 ? -2.5 : -1.85), ppm: { H2: String(q1 === 1 ? 20000 : 3000) } };
+var E1 = S.computeAll(e1); ok(!E1.res[0].included && E1.res[0].exDefault && /first injection of the run/.test(E1.res[0].reason) && E1.blocks[0].n === 10 && near(E1.blocks[0].fe.H2.m, E1.res[1].fe.H2, 1e-12) && E1.chk.spreadKs.indexOf(1) < 0, "#1 skipped in block 1 average and stability spread");
+e1.exInj1 = false; var E1b = S.computeAll(e1); ok(E1b.res[0].included && E1b.blocks[0].n === 11, "toggle off → #1 included");
+var ex1 = e1; ex1.exInj1 = true; ex1.liqMode = "swap"; ex1.exFirst = true; ok(Object.keys(S.buildSchedule(ex1).defaultEx).length === 12, "#1 exclusion is separate from the post-sample/swap exclusion (1 + 11)");
+var mOld = S.migrate({ schema: 3, liqMode: "sample", runStart: "2026-11-26T10:00:00", firstInj: "2026-11-26T10:15:00", swaps: [], inj: {}, liq: {} }); ok(mOld.exInj1 === false, "pre-1.6.1 records keep #1 included (averages unchanged)");
+/* old default start, nothing logged → movable; logged data → kept */
+var oldA = on26(S.defaults()); oldA.I_mA = "50"; ok(S.isOldStartUnlogged(oldA), "1.6.0 autosave on Thu 26 Nov with nothing logged → moved");
+var mv = S.shiftStart(oldA, "2026-11-23T10:00:00"); ok(mv.firstInj === "2026-11-23T10:15:00" && mv.swaps[0].planned === "2026-11-23T11:51:31" && mv.final.planned === "2026-11-24T10:00:00" && mv.I_mA === "50", "shiftStart keeps the t0 + 15 min first injection and regenerates samples");
+var oldB = JSON.parse(JSON.stringify(oldA)); oldB.swaps[0].actual = "2026-11-26T11:52:00"; var oldC = JSON.parse(JSON.stringify(oldA)); oldC.inj[1] = { E: "-1.8", ppm: {} };
+ok(!S.isOldStartUnlogged(oldB) && !S.isOldStartUnlogged(oldC), "logged sample time or GC data → dates kept");
+/* elapsed seconds + cumulative charge override (sign ignored); interval = Q_k − Q_k−1 */
+var qx = JSON.parse(JSON.stringify(hx)); qx.swaps[0].actual = "2026-11-26T12:00:20"; qx.liq[0].Qcum = "-362.5"; qx.liq[2].Qcum = "1090";
+var QX = S.computeAll(qx).wins;
+ok(near(QX[0].elS, 7220) && near(QX[0].elPlan, 7200) && near(QX[0].elAct, 7220) && near(QX[1].elS, 14400) && !isFinite(QX[1].elAct), "elapsed seconds from t0: planned 7200 s, logged 7220 s");
+ok(near(QX[0].Qcum, 362.5) && near(QX[0].Q, 362.5) && near(QX[1].Qcum, 362.5 + 0.05 * 7180, 1e-9) && near(QX[2].Qcum, 1090) && near(QX[2].Q, 1090 - QX[1].Qcum, 1e-9), "|Q_cum| overrides; else Q_k−1 + |I|·Δt; interval = Q_k − Q_k−1");
+ok(near(QX[2].feCum.EtOH, 12 * S.F * 34.75e-6 / 1090 * 100, 1e-9), "cumulative FE uses the entered Q_cum");
+
+var sampleTable = Ms.sch && S.computeAll(S.defaults()).sch.events.map(function (e) { var nj = S.computeAll(S.defaults()).sch.injections.reduce(function (b, j) { var d = Math.abs(j.ms - e.ms) / 1000; return !b || d < b.d ? { k: j.k, d: d, s: (e.ms - j.ms) / 1000 } : b; }, null);
+  return { sample: e.label, SGT: S.fmtClock(e.ms), elapsed_s: Math.round(e.el), nearest: "#" + nj.k, offset_s: Math.round(nj.s), betweenInj: e.before ? "#" + e.before + "–#" + (e.firstAfter || "—") : "" }; });
 
 console.table(sampleTable);
 console.table(table);

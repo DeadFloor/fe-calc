@@ -46,13 +46,19 @@
       if (s && s.swaps) {
         if (C.isUntouchedSwapPlan(s)) { /* pre-1.6 autosave with only the plan (no swap annotations, no liquid data) → 2 h HSGC sampling; GC data kept */
           var m = C.migrate(s); if (C.isOldDefaultPlan(s)) m.liqH = d.liqH; m.liqMode = "sample"; m.exFirst = false;
-          var r = C.regenSwaps(m); if (r) { m.swaps = r.swaps; m.liq = r.liq; } upgraded = true; return m;
+          var r = C.regenSwaps(m); if (r) { m.swaps = r.swaps; m.liq = r.liq; } upgraded = true; return moveStart(m, s);
         }
-        return C.migrate(s);
+        return moveStart(C.migrate(s), s);
       }
     } catch (e) {}
     return d;
   }
+  /* v1.6.1: autosave still on the old Thu 26 Nov default with nothing logged → new default start (Mon 23 Nov 10:00 SGT) */
+  function moveStart(m, raw) {
+    if (!C.isOldStartUnlogged(raw)) return m;
+    var d = C.defaults(), o = C.shiftStart(m, d.runStart); if ((raw.schema || 1) < 4) o.exInj1 = true; upgraded = "start"; return o;
+  }
+  var lastStart = null;
   function persist() { try { localStorage.setItem(CUR, JSON.stringify(S)); } catch (e) {} }
   function setDirty(v) { dirty = v; $("st-dirty").hidden = !v; }
   function changed() { persist(); setDirty(true); compute(); }
@@ -76,7 +82,8 @@
     document.querySelector(".st-ci-note").hidden = S.irMode === "manual";
     document.querySelector(".st-e0").hidden = S.eref !== "custom";
     document.querySelectorAll("[data-seg]").forEach(function (g) { var k = g.getAttribute("data-seg"); g.querySelectorAll(".seg__btn").forEach(function (b) { b.classList.toggle("is-active", b.dataset.v === S[k]); b.setAttribute("aria-checked", b.dataset.v === S[k]); }); });
-    $("st-exfirst").checked = S.exFirst !== false;
+    $("st-exfirst").checked = S.exFirst !== false; $("st-exinj1").checked = S.exInj1 !== false;
+    $("st-start-at").textContent = M.sch.ok ? "Ends " + C.fmtClock(M.sch.tEnd) + " · first injection " + C.fmtClock(M.sch.injections[0].ms, true) + " · " + M.sch.injections.length + " injections" : "";
     var smp = S.liqMode === "sample", cf = C.sampCfg(S);
     document.body.classList.toggle("st-mode-sample", smp); document.body.classList.toggle("st-mode-swap", !smp);
     document.querySelectorAll(".st-liqh-lab").forEach(function (e) { e.textContent = S.liqH || "—"; });
@@ -132,6 +139,7 @@
       var info = $("sw-info-" + i), stt = $("sw-st-" + i); if (!info) return;
       var w = M.sch.windows[i], t = [];
       t.push("Using " + (e.logged ? "logged" : "planned") + " time " + C.fmtClock(e.ms));
+      t.push("elapsed from t₀: planned " + Math.round((e.planned - M.sch.t0) / 1000) + " s" + (e.logged ? ", logged " + Math.round((e.actual - M.sch.t0) / 1000) + " s" : ""));
       if (w) t.push((S.liqMode === "sample" ? "interval " : "window ") + (i + 1) + ": " + (w.dt / 3600).toFixed(2) + " h");
       if (e.type === "swap" && isFinite(e.nominal)) t.push("nominal " + C.fmtClock(e.nominal, true) + (e.pinned ? " (planned time set by hand)" : ""));
       if (e.before && e.type === "swap") t.push("between injections #" + e.before + " and #" + (e.firstAfter || "—"));
@@ -141,7 +149,7 @@
       info.classList.toggle("st-warn-t", !!(e.near && e.near.length && e.type === "swap"));
       var warnNear = !!(e.near && e.near.length && e.type === "swap");
       stt.textContent = (e.logged ? "logged" : "planned") + (warnNear ? " · ⚠ < 5 min" : "") + (e.salt ? " · droplets/salt" : ""); stt.className = "st-swap__st" + (e.logged ? " is-logged" : "") + (warnNear || e.salt ? " is-warn" : "");
-      var sm = $("sw-sum-" + i); if (sm) sm.textContent = C.fmtClock(e.ms, true);
+      var sm = $("sw-sum-" + i); if (sm) sm.textContent = C.fmtClock(e.ms, true) + " · " + Math.round(e.el) + " s";
     });
   }
 
@@ -206,7 +214,8 @@
     $("st-windows").innerHTML = M.sch.events.map(function (e, i) {
       var L = S.liq[i] || {}, open = openWins[i] != null ? openWins[i] : (i === curWin());
       return '<details class="st-win" data-win="' + i + '"' + (open ? " open" : "") + '><summary class="st-win__sum"><span class="st-swap__h">' + esc(e.label) + '</span> <span class="st-fe-out" id="wn-sum-' + i + '"></span><span class="st-muted st-win__h" id="wn-h-' + i + '"></span></summary>' +
-        '<label class="field"><span class="field__label">Measured charge for this interval (C), optional</span><input class="input" inputmode="decimal" data-wf="Qm" value="' + esc(L.Qm || "") + '" placeholder="blank → |I|·Δt"></label>' +
+        '<p class="st-elapsed" id="wn-el-' + i + '"></p>' +
+        '<label class="field"><span class="field__label">Cumulative charge from start, Q (C)</span><input class="input" inputmode="decimal" data-wf="Qcum" value="' + esc(L.Qcum || "") + '" id="wn-q-' + i + '" placeholder="blank → |I|·t"><span class="field__help">From Gamry Echem Analyst, t₀ up to the elapsed seconds above. Sign ignored. Overrides |I|·Δt.</span></label>' +
         S.liqIds.map(function (id) { var p = C.P(id), cc = (L.c || {})[id] || {};
           return '<div class="st-liqp"><p class="st-liqp__n"><i class="st-sw" style="background:' + p.hex + '"></i>' + esc(pn(p)) + ' <span class="st-fe-out" id="wn-fe-' + i + "-" + id + '"></span></p><div class="st-grid2">' +
             (cf.we ? '<label class="field"><span class="field__label">Catholyte WE (μM)</span><input class="input" inputmode="decimal" data-wc="' + id + '" data-side="we" value="' + esc(cc.we || "") + '"></label>' : "") +
@@ -218,14 +227,16 @@
     var cf = C.sampCfg(S);
     M.wins.forEach(function (w) {
       var h = $("wn-h-" + w.w); if (!h) return;
-      h.textContent = C.fmtClock(w.ms, true) + " · t = " + w.tH.toFixed(2) + " h · V before: " + (cf.we ? "WE " + sig(w.Vw, 4) + " mL" : "") + (cf.we && cf.ce ? ", " : "") + (cf.ce ? "CE " + sig(w.Vc, 4) + " mL" : "") + " · Q_k " + sig(w.Qcum, 4) + " C (interval " + sig(w.Q, 4) + " C, " + w.Qsrc + ")";
+      var el = $("wn-el-" + w.w); if (el) el.innerHTML = "Elapsed from t₀: <b>" + Math.round(w.elS) + " s</b> (" + w.tH.toFixed(3) + " h, " + (w.logged ? "logged" : "planned") + ")" + (w.logged ? " · planned " + Math.round(w.elPlan) + " s" : "");
+      var qi = $("wn-q-" + w.w); if (qi) qi.placeholder = "blank → " + (isFinite(w.Qcum) && !isFinite(w.Qcm) ? sig(w.Qcum, 5) + " C from |I|·t" : "|I|·t");
+      h.textContent = C.fmtClock(w.ms, true) + " · " + Math.round(w.elS) + " s · V before: " + (cf.we ? "WE " + sig(w.Vw, 4) + " mL" : "") + (cf.we && cf.ce ? ", " : "") + (cf.ce ? "CE " + sig(w.Vc, 4) + " mL" : "") + " · Q_k " + sig(w.Qcum, 4) + " C (interval " + sig(w.Q, 4) + " C, " + w.Qsrc + ")";
       S.liqIds.forEach(function (id) { var e = $("wn-fe-" + w.w + "-" + id); if (e) e.textContent = isFinite(w.feCum[id]) ? "cum. " + f2(w.feCum[id]) + " % · int. " + f2(w.fe[id]) + " % · N " + sig(w.N[id].tot, 4) + " μmol" : ""; });
       $("wn-sum-" + w.w).textContent = isFinite(w.totCum) ? "Σ cum. " + f2(w.totCum) + " %" : "";
       var prevMissing = w.w > 0 && !M.wins[w.w - 1].has;
       $("wn-tot-" + w.w).innerHTML = isFinite(w.totCum) ? "Σ liquid FE: cumulative <b>" + f2(w.totCum) + " %</b> · interval <b>" + f2(w.tot) + " %</b>" : (w.has && prevMissing ? '<span class="st-warn-t">An earlier sample has no data, so the amount it removed is unknown.</span>' : '<span class="st-muted">No concentrations yet.</span>');
     });
     var rows = M.wins.map(function (w) {
-      return "<tr><td>" + w.k + '</td><td>' + C.fmtClock(w.ms, true).slice(4, 9) + '<span class="st-samp-sub">' + w.tH.toFixed(2) + " h</span></td><td>" + (cf.we ? sig(w.Vw, 3) : "—") + " / " + (cf.ce ? sig(w.Vc, 3) : "—") + "</td><td>" + f2(w.totCum, 1) + "</td><td>" + f2(w.tot, 1) + "</td></tr>";
+      return "<tr><td>" + w.k + '</td><td>' + C.fmtClock(w.ms, true).slice(4, 9) + '<span class="st-samp-sub">' + Math.round(w.elS) + " s</span></td><td>" + (cf.we ? sig(w.Vw, 3) : "—") + " / " + (cf.ce ? sig(w.Vc, 3) : "—") + "</td><td>" + f2(w.totCum, 1) + "</td><td>" + f2(w.tot, 1) + "</td></tr>";
     }).join("");
     $("st-samp-table").innerHTML = '<table class="st-table st-table--samp"><thead><tr><th>#</th><th>Clock</th><th>V WE / CE (mL)</th><th>Σ cum. FE %</th><th>Σ int. FE %</th></tr></thead><tbody>' + rows + "</tbody></table>" +
       '<p class="gc-hint">V = volume just before the sample is drawn. Cumulative = average since the run start; interval = since the previous sample. Tap a sample below to enter concentrations.</p>';
@@ -417,7 +428,9 @@
   function bind() {
     document.addEventListener("input", function (e) {
       var t = e.target, k;
-      if ((k = t.getAttribute("data-s"))) { S[k] = t.value; if (k === "eref") { var r = C.EREF[t.value]; if (r && r.E0 != null) S.E0 = String(r.E0); } var structural = /^(runStart|firstInj|interval|blockH|runH)$/.test(k); persist(); setDirty(true); if (structural) { M = C.computeAll(S, DTA); renderInjSelect(); renderInjEditor(); renderWindows(); } compute(); return; }
+      if ((k = t.getAttribute("data-s"))) {
+        if (k === "runStart") { var o0 = C.parseSGT(S.runStart), n0 = C.parseSGT(t.value), f0 = C.parseSGT(S.firstInj); if (isFinite(o0) && isFinite(n0) && isFinite(f0)) S.firstInj = C.toInputSGT(f0 + (n0 - o0)); }
+        S[k] = t.value; if (k === "eref") { var r = C.EREF[t.value]; if (r && r.E0 != null) S.E0 = String(r.E0); } var structural = /^(runStart|firstInj|interval|blockH|runH)$/.test(k); persist(); setDirty(true); if (structural) { M = C.computeAll(S, DTA); if (k === "runStart") syncInputs(); renderInjSelect(); renderInjEditor(); renderWindows(); } compute(); return; }
       var sw = t.closest("[data-sw]");
       if (sw && t.getAttribute("data-swf")) { var src = swapSrc(+sw.getAttribute("data-sw")), f = t.getAttribute("data-swf"); src[f] = f === "salt" ? t.checked : t.value; if (f === "planned") src.pinned = true; persist(); setDirty(true); if (f === "planned" || f === "actual") { M = C.computeAll(S, DTA); renderWindows(); renderInjEditor(); } compute(); return; }
       if (t.getAttribute("data-inj") === "E") { (S.inj[sel] = S.inj[sel] || { ppm: {} }).E = t.value; changed(); return; }
@@ -435,6 +448,7 @@
       var k0 = e.target.getAttribute && e.target.getAttribute("data-s");
       if (k0 && /^(liqH|runStart|firstInj|interval|runH)$/.test(k0)) regen(false, k0 === "liqH" ? "Liquid sampling every " + S.liqH + " h" : "Schedule changed");
       if (e.target.id === "st-samprep") { S.sampRep = e.target.checked; changed(); }
+      if (e.target.id === "st-exinj1") { S.exInj1 = e.target.checked; changed(); renderInjEditor(); renderInjOut(); }
       if (e.target.id === "st-exfirst") { S.exFirst = e.target.checked; changed(); renderInjEditor(); renderInjOut(); } if (e.target.type === "checkbox" && e.target.closest("[data-sw]")) e.target.dispatchEvent(new Event("input", { bubbles: true })); });
     document.addEventListener("click", function (e) {
       var b = e.target.closest("button, tr[data-goto]"); if (!b) return;
@@ -456,6 +470,9 @@
         case "ij-next": if (sel < M.sch.injections.length) { sel++; renderInjSelect(); renderInjEditor(); compute(); } break;
         case "ij-now": sel = currentInj(); renderInjSelect(); renderInjEditor(); compute(); break;
         case "ij-ex-reset": if (S.inj[sel]) delete S.inj[sel].ex; changed(); renderInjEditor(); renderInjOut(); break;
+        case "st-start-now": var nw = C.toInputSGT(Math.floor(nowMs() / 1000) * 1000), o1 = C.parseSGT(S.runStart), f1 = C.parseSGT(S.firstInj);
+          if (!confirm("Set the run start (t₀) to now, " + C.fmtClock(C.parseSGT(nw)) + " SGT? The first injection keeps its offset and planned sample times are regenerated.")) break;
+          if (isFinite(o1) && isFinite(f1)) S.firstInj = C.toInputSGT(f1 + (C.parseSGT(nw) - o1)); S.runStart = nw; persist(); setDirty(true); syncInputs(); regen(false, "Run start set to now"); break;
         case "an-now": $("an-t").value = C.toInputSGT(Math.floor(nowMs() / 1000) * 1000); break;
         case "an-apply": var v = C.reanchor($("an-k").value, $("an-t").value, S.interval); if (!v) { toast("Enter an injection number and a valid time."); break; } S.firstInj = v; persist(); setDirty(true); syncInputs(); regen(false); toast("First injection re-anchored to " + C.fmtClock(C.parseSGT(v)) + "; planned " + (S.liqMode === "sample" ? "samples" : "swaps") + " moved mid-gap (logged kept)."); break;
         case "sw-auto": if (!confirm("Reset all planned " + (S.liqMode === "sample" ? "sample" : "swap") + " times to the defaults for " + S.liqH + " h sampling? Logged times, ticks and notes are kept.")) break; regen(true, S.liqMode === "sample" ? "Planned sample times reset" : "Planned swaps reset"); break;
@@ -486,7 +503,7 @@
     $("st-eref").innerHTML = Object.keys(C.EREF).map(function (k) { return '<option value="' + k + '">' + esc(C.EREF[k].label) + "</option>"; }).join("");
     bind(); M = C.computeAll(S, DTA); sel = currentInj(); renderAll();
     setInterval(tick, 1000);
-    if (upgraded) { persist(); setTimeout(function () { toast("Updated to 1 mL HSGC sampling every " + S.liqH + " h: " + (S.swaps.length + 1) + " samples, no electrolyte swaps."); }, 300); }
+    if (upgraded) { persist(); setTimeout(function () { toast(upgraded === "start" ? "Run moved to the new default start " + C.fmtClock(C.parseSGT(S.runStart)) + " SGT (nothing was logged)." : "Updated to 1 mL HSGC sampling every " + S.liqH + " h: " + (S.swaps.length + 1) + " samples, no electrolyte swaps."); }, 300); }
     openStores().then(function () { if (blobs) return blobs.get("dta").then(function (d) { if (d && d.n) setDTA(d); }); }).catch(function () {});
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     root.StabUI = { state: function () { return S; }, model: function () { return M; }, exportXlsx: exportXlsx, setDTA: setDTA, saveRun: saveRun, runs: function () { return store.all(); }, select: function (k) { sel = k; renderInjSelect(); renderInjEditor(); compute(); }, renderAll: renderAll, load: function (st) { S = st; persist(); renderAll(); } };

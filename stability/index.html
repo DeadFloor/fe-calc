@@ -41,6 +41,14 @@
       </section>
       <div class="st-msgs" id="st-msgs"></div>
 
+      <!-- Run start (v1.6.1: prominent so the whole schedule can be moved) -->
+      <article class="calc-card st-startcard" id="card-start">
+        <div class="st-pad">
+          <label class="field"><span class="field__label">Run start t₀, CP on (SGT)</span><input class="input" type="datetime-local" step="1" data-s="runStart"><span class="field__help" id="st-start-at"></span></label>
+          <div class="st-row"><button type="button" class="btn btn--ghost st-grow" id="st-start-now">Set run start to now</button></div>
+        </div>
+      </article>
+
       <!-- 1 Setup -->
       <article class="calc-card" id="card-setup">
         <header class="calc-card__header"><h2 class="calc-card__title">1 · Cell and potential</h2>
@@ -79,6 +87,7 @@
           <div class="field"><span class="field__label">Final collection</span><span class="st-static" id="st-final-at">—</span><span class="field__help">At the run end.</span></div>
           <label class="field"><span class="field__label">Gas block length (h)</span><input class="input" inputmode="decimal" data-s="blockH"></label>
           <label class="field"><span class="field__label">Liquid sampling interval (h)</span><input class="input" inputmode="decimal" data-s="liqH"><span class="field__help"><span class="m-sample">Default sample times every interval, placed mid-gap; logged samples are kept when it changes.</span><span class="m-swap">Default swaps every interval, placed mid-gap; logged swaps are kept when it changes.</span></span></label>
+          <label class="st-check gc-wide"><input type="checkbox" id="st-exinj1"><span>Exclude first GC injection of the run (#1) from block 1 and the stability check</span></label>
           <label class="st-check gc-wide"><input type="checkbox" id="st-exfirst"><span><span class="m-sample">Exclude first injection after each liquid sample (from its block average). Off by default: a syringe sample does not disturb the gas flow like a swap.</span><span class="m-swap">Exclude first injection after each swap (from its block average)</span></span></label>
           <div class="field gc-wide st-anchor">
             <span class="field__label">Re-anchor to the actual injection time</span>
