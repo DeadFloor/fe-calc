@@ -124,3 +124,12 @@ details[open] > .st-win__sum::before { content: "▾"; }
 .st-swap__st.is-warn { background: var(--color-warning-bg); color: var(--color-warning-ink); }
 details.st-swap { display: block; }
 details.st-swap[open] > *:not(summary) { margin-top: 8px; }
+
+/* v1.6.0 liquid mode: show only the wording of the active mode */
+.st-mode-sample .m-swap, .st-mode-swap .m-sample { display: none !important; }
+.st-sampset { display: grid; gap: 10px; margin-bottom: 10px; }
+.st-sampset .seg { flex-wrap: wrap; }
+.st-sampset .seg__btn, #card-swaps .seg__btn { min-height: 44px; }
+.st-table--samp { width: 100%; table-layout: fixed; }
+.st-table--samp th, .st-table--samp td { overflow-wrap: anywhere; }
+.st-samp-sub { display: block; font-size: var(--text-xs); color: var(--color-ink-muted); }

@@ -169,7 +169,7 @@ Files: `manifest.webmanifest`, `sw.js`, `pwa.js`, `version.js`, `icons/`.
 - **Downloads:** on touch devices or in the installed app, exports use the Web Share API with files (Save to Files / Drive / email);
   otherwise a normal download is used.
 
-## Stability test page (v1.5.1) — `stability/`
+## Stability test page (v1.6.0) — `stability/`
 Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/index.html` (+ `stability.css`, `stability.js`,
 `stability-core.js`). Linked from the main footer. Reuses `design-tokens.css`, `styles.css`, `version.js`, `pwa.js`
 (now accepts `data-sw` / `data-scope` on its script tag) and `vendor/exceljs.min.js`. All clock times are Singapore time (UTC+8).
@@ -177,7 +177,17 @@ Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/i
 - **Schedule:** t_k = t_first + (k − 1)·interval (default 1287 s, editable; re-anchor to the actual time of injection #k);
   block = floor((t_k − t0)/block length). Defaults (t0 Thu 26 Nov 2026 10:00, first injection 10:15, 4 h blocks, 24 h):
   67 injections, blocks 1–11, 12–22, 23–33, 34–45, 46–56, 57–67, last Fri 09:50:42.
-- **Liquid sampling (v1.5.1):** "Liquid sampling interval (h)" (default 2 h, next to the gas block length). Default swaps: for each
+- **Liquid mode (v1.6.0):** "Sample (electrolyte stays)" — default for new runs — or "Swap electrolyte" (v1.5.x behaviour; older
+  records keep it). Sampling: a liquid sample (default 1 mL, per chamber) for headspace GC at each sample time; chambers sampled
+  both (default) / catholyte (WE) only / anolyte (CE) only, each with its own V0 (default 18 mL) and v_s; optional "withdrawn volume
+  replaced with fresh electrolyte". Per chamber V_k = V0 − (k − 1)·v_s (or V0 if replaced); N_k = c_k·V_k + Σ_{j<k} c_j·v_s (same
+  removed term with replacement: fresh electrolyte only dilutes, already in c_k); N_k summed over sampled chambers;
+  Q_k = Σ |I|·Δt (or measured interval Q); cumulative FE = n·F·N_k/Q_k·100, interval FE = n·F·(N_k − N_{k−1})/(Q_k − Q_{k−1})·100,
+  interval partial j = FE_int/100·|I|/A. 12 samples on the defaults (same 11 mid-gap times as below + final at Fri 10:00);
+  each chamber drops 18 → 7 mL before sample 12 (warning shown). "Exclude first injection after each liquid sample" defaults off.
+  Export sheet `Liquid_samples` (one row per sample, live formulas) replaces `Liquid_windows` in sampling mode. An untouched
+  v1.5.x autosave (no swap annotations, no liquid data) switches to sampling on load with a toast.
+- **Liquid sampling interval (v1.5.1):** "Liquid sampling interval (h)" (default 2 h, next to the gas block length). Default swaps: for each
   nominal mark t0 + k·interval (k = 1 … run/interval − 1) the swap goes at the midpoint of the GC gap nearest the mark; the final
   collection stays at the run end (Fri 10:00). Defaults give 11 swaps + final = 12 liquid windows: Thu 11:51:31, 14:00:13, 16:08:55,
   17:56:10, 20:04:52, 21:52:07, Fri 00:00:49, 02:09:31, 03:56:46, 06:05:28, 07:52:43 (each 643 s from the nearest injection).
@@ -201,4 +211,4 @@ Phone-first page for a 24 h chronopotentiometry (CP) stability run: `stability/i
   the .DTA trace is kept in IndexedDB only; backup/restore as .json.
 - **Export:** sheets `E_t`, `GC_injections`, `GC_block_avg`, `Liquid_windows` (one row per window), `Stability_summary`, `Schedule` (injections, swaps with nominal mark, injections either side and excluded injection), `Meta_notes`;
   flat, one header row with units, no merges, header frozen, live formulas with cached results.
-- **Tests:** `node test-stability.js`; `node make-sample-stability.js` writes `sample-stability-export.xlsx` (labelled example data).
+- **Tests:** `node test-stability.js` (incl. sampling mass balance: hand example, replacement on/off, dilution check, 6-sample case); `node make-sample-stability.js` writes `sample-stability-export.xlsx` (labelled example data).

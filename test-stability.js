@@ -24,9 +24,14 @@ Object.keys(S.PRESETS).forEach(function (id) {
   ok(S.PRESETS[id].n === 4 * c + h - 2 * o, "Ne rule for " + id);
 });
 
+/* v1.6.0: new records default to sampling mode; sections 1–4 test the (still supported) swap mode explicitly. */
+function SW() { var d = S.defaults(); d.liqMode = "swap"; d.exFirst = true; return d; }
+var ND = S.defaults();
+ok(ND.liqMode === "sample" && ND.exFirst === false && ND.schema === 3 && ND.sampCh === "both" && ND.V0w === "18" && ND.V0c === "18" && ND.vsW === "1" && ND.vsC === "1" && ND.sampRep === false, "v1.6.0 defaults: sampling mode, both chambers, V0 18 mL, v_s 1 mL, no replacement, exclusion off");
+
 /* --- 1. default schedule: 1287 s from 10:15 SGT, 4 h blocks, 2 h liquid sampling over 24 h --- */
-var st = S.defaults(), sch = S.buildSchedule(st);
-ok(sch.ok && st.interval === "1287" && st.liqH === "2" && st.exFirst === true && st.schema === 2, "defaults: 1287 s, 2 h liquid sampling, exclusion on, schema 2");
+var st = SW(), sch = S.buildSchedule(st);
+ok(sch.ok && st.interval === "1287" && st.liqH === "2" && st.exFirst === true && st.schema === 3, "swap-mode defaults: 1287 s, 2 h liquid sampling, exclusion on, schema 2");
 ok(sch.injections.length === 67, "67 injections (got " + sch.injections.length + ")");
 ok(S.fmtClock(sch.injections[66].ms) === "Fri 27 Nov 09:50:42", "last injection Fri 09:50:42 (got " + S.fmtClock(sch.injections[66].ms) + ")");
 ok(near(sch.injections[0].el, 900) && near(sch.injections[1].el, 2187) && near(sch.injections[66].el, 85842), "elapsed t_k = 900 + (k−1)·1287 s");
@@ -54,23 +59,23 @@ ok(sch.warnings.length === 0, "no swap warnings on defaults: " + sch.warnings.jo
 ok(JSON.stringify(S.autoSwaps(st)) === JSON.stringify(EXP.map(function (x) { return x[1]; })), "Auto-place reproduces the default swaps");
 ok(JSON.stringify(Object.keys(sch.defaultEx).map(Number)) === JSON.stringify(EXP.map(function (x) { return x[3]; })), "first injection after each swap excluded by default: " + Object.keys(sch.defaultEx));
 ok(JSON.stringify(sch.exPerBlock) === "[1,2,2,2,2,2]", "default exclusions per gas block 1,2,2,2,2,2 (got " + JSON.stringify(sch.exPerBlock) + ")");
-var stOff = S.defaults(); stOff.exFirst = false; var sOff = S.buildSchedule(stOff);
+var stOff = SW(); stOff.exFirst = false; var sOff = S.buildSchedule(stOff);
 ok(Object.keys(sOff.defaultEx).length === 0 && sOff.events[0].firstAfter === 6, "exFirst off → no default exclusions (firstAfter still reported)");
 ok(near(sch.windows[0].dt, 6691) && near(sch.windows[11].dt, 7637) && near(sch.windows.reduce(function (a, w) { return a + w.dt; }, 0), 86400), "liquid windows from swap-to-swap times (W1 6691 s … W12 7637 s, sum 24 h)");
 /* 6 h interval reproduces the v1.5.0 plan */
-var st6h = S.defaults(); st6h.liqH = "6";
+var st6h = SW(); st6h.liqH = "6";
 ok(JSON.stringify(S.autoSwaps(st6h)) === JSON.stringify(S.OLD_DEFAULT_SWAPS), "liqH 6 → old 16:08:55 / 21:52:07 / 03:56:46");
 /* block edges: every 4 h block takes exactly two whole 2 h windows */
 var Md = S.computeAll(st);
 for (var bb = 0; bb < 6; bb++) { var ovb = S.overlapW(Md.sch, Md.wins, bb); ok(ovb.length === 2 && ovb[0].w === 2 * bb && ovb[1].w === 2 * bb + 1 && near(ovb[0].f + ovb[1].f, 1, 1e-12), "block " + (bb + 1) + " = windows " + (2 * bb + 1) + "+" + (2 * bb + 2) + " exactly"); }
 /* a swap 2 min from an injection is flagged */
-var st2 = S.defaults(); st2.swaps[2].actual = "2026-11-26T16:17:39";
+var st2 = SW(); st2.swaps[2].actual = "2026-11-26T16:17:39";
 ok(S.buildSchedule(st2).warnings.some(function (w) { return /Swap 3/.test(w) && /#18/.test(w); }), "logged swap within 5 min of injection #18 flagged");
 /* logged actual overrides planned */
-var st3 = S.defaults(); st3.swaps[2].actual = "2026-11-26T16:25:00"; var s3 = S.buildSchedule(st3);
+var st3 = SW(); st3.swaps[2].actual = "2026-11-26T16:25:00"; var s3 = S.buildSchedule(st3);
 ok(s3.events[2].logged && s3.defaultEx[19] && !s3.defaultEx[18], "logged swap after #18 moves exclusion to #19");
 /* regeneration keeps hand-entered data */
-var rg = S.defaults(); rg.swaps[2].actual = "2026-11-26T16:09:30"; rg.swaps[4].note = "back dry"; rg.swaps[6].planned = "2026-11-26T23:55:00"; rg.swaps[6].pinned = true;
+var rg = SW(); rg.swaps[2].actual = "2026-11-26T16:09:30"; rg.swaps[4].note = "back dry"; rg.swaps[6].planned = "2026-11-26T23:55:00"; rg.swaps[6].pinned = true;
 rg.liq[2] = { Vw: "14.8", Vc: "15.1", c: { EtOH: { we: "2500" } } }; rg.liq[11] = { Vw: "13", Vc: "15", c: {} };
 rg.liqH = "3"; var R3 = S.regenSwaps(rg);
 ok(R3 && R3.swaps.length === 7 && R3.lost.length === 0, "liqH 3 h → 7 swaps, nothing lost");
@@ -81,27 +86,27 @@ ok(R3.liq[7] && R3.liq[7].Vw === "13", "final-collection window data moves to th
 rg.swaps = R3.swaps; rg.liq = R3.liq; rg.liqH = "2"; var R2 = S.regenSwaps(rg); rg.swaps = R2.swaps; rg.liq = R2.liq;
 ok(R2.swaps.length === 11 && R2.swaps.some(function (x) { return x.actual === "2026-11-26T16:09:30"; }) && S.buildSchedule(rg).ok, "back to 2 h: 11 swaps, logged time still kept");
 var R2r = S.regenSwaps(rg, true); ok(!R2r.swaps.some(function (x) { return x.pinned; }) && R2r.swaps.some(function (x) { return x.actual === "2026-11-26T16:09:30"; }), "Auto-place reset drops hand-set planned times, keeps logged ones");
-var many = S.defaults(); many.swaps.forEach(function (x) { x.note = "n"; }); many.liqH = "12"; ok(S.regenSwaps(many).lost.length === 10, "12 h interval cannot hold 11 annotated swaps → reports lost ones");
+var many = SW(); many.swaps.forEach(function (x) { x.note = "n"; }); many.liqH = "12"; ok(S.regenSwaps(many).lost.length === 10, "12 h interval cannot hold 11 annotated swaps → reports lost ones");
 /* migration of v1.5.0 (schema 1) records */
 var old = { schema: 1, I_mA: "50", runStart: "2026-11-26T10:00:00", firstInj: "2026-11-26T10:15:00", interval: "1287", blockH: "4", runH: "24", liqH: "6",
   swaps: S.OLD_DEFAULT_SWAPS.map(function (p) { return { planned: p, actual: "", salt: false, note: "" }; }), final: { planned: "2026-11-27T10:00:00", actual: "", salt: false, note: "" },
   gasIds: ["H2", "CO"], liqIds: ["EtOH"], inj: { 1: { E: "-1.85", ppm: { H2: "3000" } } }, liq: {}, h2Thresh: "5", guardS: "300" };
 ok(S.isOldDefaultPlan(old), "untouched v1.5.0 plan detected");
 var mo = S.migrate(old), mso = S.buildSchedule(mo);
-ok(mo.schema === 2 && mo.exFirst === true && mo.liqH === "6" && mo.swaps.length === 3 && mso.ok && mso.windows.length === 4 && JSON.stringify(Object.keys(mso.defaultEx).map(Number)) === "[18,34,51]", "migrated v1.5.0 record keeps its 3 swaps / 4 windows / exclusions 18, 34, 51");
+ok(mo.schema === 3 && mo.liqMode === "swap" && mo.exFirst === true && mo.liqH === "6" && mo.swaps.length === 3 && mso.ok && mso.windows.length === 4 && JSON.stringify(Object.keys(mso.defaultEx).map(Number)) === "[18,34,51]", "migrated v1.5.0 record keeps its 3 swaps / 4 windows / exclusions 18, 34, 51");
 var old2 = JSON.parse(JSON.stringify(old)); old2.swaps[0].actual = "2026-11-26T16:09:20"; old2.swaps[1].salt = true; old2.liq = { 0: { Vw: "15", Vc: "15", c: { EtOH: { we: "7000" } } } }; delete old2.liqH;
 var mo2 = S.migrate(old2), M2 = S.computeAll(mo2);
-ok(!S.isOldDefaultPlan(old2) && mo2.liqH === "6" && mo2.swaps[0].actual === "2026-11-26T16:09:20" && mo2.swaps[1].salt && M2.wins.length === 4 && isFinite(M2.wins[0].fe.EtOH), "edited v1.5.0 record loads unchanged (logged swap, salt tick, liquid FE)");
+ok(!S.isOldDefaultPlan(old2) && mo2.liqMode === "swap" && !S.isUntouchedSwapPlan(old2) && S.isUntouchedSwapPlan(old) && mo2.liqH === "6" && mo2.swaps[0].actual === "2026-11-26T16:09:20" && mo2.swaps[1].salt && M2.wins.length === 4 && isFinite(M2.wins[0].fe.EtOH), "edited v1.5.0 record loads unchanged (logged swap, salt tick, liquid FE)");
 ok(S.parseBackup(JSON.stringify({ format: "fecalc-stability-backup", version: 1, runs: [{ id: "stab-old", name: "old", createdAt: "2026-11-19T02:00:00Z", state: old2 }] })).length === 1, "v1.5.0 backup file still parses");
 /* re-anchor: injection 3 seen at 11:00:00 → first = 11:00:00 − 2·1287 s = 10:17:06 */
 ok(S.reanchor(3, "2026-11-26T11:00:00", "1287") === "2026-11-26T10:17:06", "re-anchor injection 3 → 10:17:06");
-var st4 = S.defaults(); st4.interval = "1300"; var s4 = S.buildSchedule(st4);
+var st4 = SW(); st4.interval = "1300"; var s4 = S.buildSchedule(st4);
 ok(near((s4.injections[65].ms - sch.injections[65].ms) / 1000, 65 * 13), "1300 vs 1287 s drift = 13 s per injection");
-var st5 = S.defaults(); st5.interval = "0"; ok(!S.buildSchedule(st5).ok, "interval 0 rejected");
-var st6 = S.defaults(); st6.swaps[1].planned = "2026-11-26T11:00:00"; ok(S.buildSchedule(st6).errors.length > 0, "out-of-order swaps rejected");
+var st5 = SW(); st5.interval = "0"; ok(!S.buildSchedule(st5).ok, "interval 0 rejected");
+var st6 = SW(); st6.swaps[1].planned = "2026-11-26T11:00:00"; ok(S.buildSchedule(st6).errors.length > 0, "out-of-order swaps rejected");
 
 /* --- 2. gas FE per injection + block averaging --- */
-var g = S.defaults(); g.I_mA = "50"; g.area = "1"; g.flow = "20"; g.pH = "6.8"; g.gasIds = ["H2", "CO", "C2H4"];
+var g = SW(); g.I_mA = "50"; g.area = "1"; g.flow = "20"; g.pH = "6.8"; g.gasIds = ["H2", "CO", "C2H4"];
 var c = S.cond(g), ndot = 101325 * (20e-6 / 60) / (8.314462618 * 273.15);
 ok(near(c.ndot, ndot, 1e-15), "ṅ_gas at standard reference");
 /* block 1: injections 1..11 with H2 = 3000 + 100·k ppm; injection 5 manually excluded; CO 5000 ppm; C2H4 blank (→ 0) */
@@ -138,7 +143,7 @@ ok(near(M.wins[1].Q, 1000) && M.wins[1].Qsrc === "measured", "measured Q overrid
 ok(near(w0.tot, w0.fe.EtOH + w0.fe.nPrOH, 1e-12), "liquid total");
 
 /* --- 4. stability check --- */
-var h = S.defaults(); h.I_mA = "50"; h.pH = "7"; h.gasIds = ["H2", "C2H4"]; h.liqIds = ["EtOH"]; var hs = S.buildSchedule(h);
+var h = SW(); h.I_mA = "50"; h.pH = "7"; h.gasIds = ["H2", "C2H4"]; h.liqIds = ["EtOH"]; var hs = S.buildSchedule(h);
 function ppm(fe, n) { return fe / 100 * 0.05 / (n * S.F * ndot) * 1e6; }
 var H2byBlock = [20, 21, 23, 26.5, 24, 22];
 hs.injections.forEach(function (j) { h.inj[j.k] = { E: String(-1.85 - 0.002 * j.block), ppm: { H2: String(ppm(H2byBlock[j.block], 2)), C2H4: String(ppm(30, 12)) } }; });
@@ -167,10 +172,75 @@ var big = { t: [], v: [] }; for (var q = 0; q < 86400; q++) { big.t.push(q); big
 var ds = S.downsample(big.t, big.v, 1200); ok(ds.length <= 1200 && ds.length > 1000, "downsample 86400 → ≤1200 points");
 
 /* --- 6. backup round trip --- */
-var bk = S.backupJSON([{ id: "stab-1", name: "x", createdAt: "2026-11-26T02:00:00Z", state: S.defaults() }], "1.5.0");
+var bk = S.backupJSON([{ id: "stab-1", name: "x", createdAt: "2026-11-26T02:00:00Z", state: SW() }], "1.5.0");
 ok(S.parseBackup(bk).length === 1 && JSON.parse(bk).format === "fecalc-stability-backup", "backup JSON round trip");
 
+/* --- 7. sampling mode (v1.6.0): 1 mL withdrawn per chamber, electrolyte stays, products accumulate --- */
+var sp = S.defaults(); sp.I_mA = "50"; sp.area = "1"; sp.liqIds = ["EtOH"]; var ssch = S.buildSchedule(sp);
+ok(ssch.ok && ssch.events.length === 12 && ssch.events[0].label === "Sample 1" && ssch.events[11].label === "Sample 12 (final)" && S.fmtClock(ssch.events[11].ms) === "Fri 27 Nov 10:00:00", "sampling: 12 samples, last at run end Fri 10:00");
+ok(JSON.stringify(sp.swaps.map(function (x) { return x.planned; })) === JSON.stringify(EXP.map(function (x) { return x[1]; })), "sample times = same mid-gap placement as the 2 h swaps");
+ok(Object.keys(ssch.defaultEx).length === 0 && JSON.stringify(ssch.exPerBlock) === "[0,0,0,0,0,0]", "sampling: no default exclusions (toggle off)");
+var spx = JSON.parse(JSON.stringify(sp)); spx.exFirst = true; ok(JSON.stringify(Object.keys(S.buildSchedule(spx).defaultEx).map(Number)) === JSON.stringify(EXP.map(function (x) { return x[3]; })), "sampling: toggle on → first injection after each sample excluded");
+var stsw = JSON.parse(JSON.stringify(sp)); stsw.swaps[2].actual = "2026-11-26T16:17:39"; ok(S.buildSchedule(stsw).warnings.some(function (w) { return /Sample 3/.test(w) && /#18/.test(w); }), "sample within 5 min of injection #18 flagged");
+ok(ssch.warnings.length === 2 && ssch.warnings.every(function (w) { return /drops to 7 mL before sample 12/.test(w); }), "warning: each chamber drops 18 → 7 mL (61 % withdrawn)");
+/* 7a. hand-checked example: samples exactly every 2 h (t = 7200, 14400, 21600 s), |I| = 50 mA → Q_int = 360 C, both chambers V0 = 18 mL, v_s = 1 mL
+   ethanol (n = 12). c_WE = 1000, 1500, 1800 μM; c_CE = 100, 150, 200 μM.
+   WE: V = 18, 17, 16 mL. N_WE,1 = 1000·18e-3 = 18 μmol; N_WE,2 = 1500·17e-3 + 1000·1e-3 = 25.5 + 1 = 26.5; N_WE,3 = 1800·16e-3 + (1 + 1.5) = 28.8 + 2.5 = 31.3
+   CE: N_CE,1 = 1.8; N_CE,2 = 150·17e-3 + 0.1 = 2.65; N_CE,3 = 200·16e-3 + 0.25 = 3.45. N = 19.8, 29.15, 34.75 μmol.
+   FE_cum,1 = 12·F·19.8e-6/360·100 = 6.3681 %; FE_int,2 = 12·F·(29.15 − 19.8)e-6/360·100 = 3.0072 %; FE_cum,3 = 12·F·34.75e-6/1080·100 = 3.7254 % */
+var hx = S.defaults(); hx.I_mA = "50"; hx.liqIds = ["EtOH"]; hx.runH = "6"; hx.blockH = "2"; hx.firstInj = "2026-11-26T10:15:00";
+hx.swaps = [{ planned: "2026-11-26T12:00:00", actual: "", salt: false, note: "" }, { planned: "2026-11-26T14:00:00", actual: "", salt: false, note: "" }]; hx.final = { planned: "2026-11-26T16:00:00", actual: "", salt: false, note: "" };
+hx.liq = { 0: { c: { EtOH: { we: "1000", ce: "100" } } }, 1: { c: { EtOH: { we: "1500", ce: "150" } } }, 2: { c: { EtOH: { we: "1800", ce: "200" } } } };
+var HX = S.computeAll(hx).wins, F12 = 12 * S.F;
+ok(HX.length === 3 && near(HX[0].Q, 360) && near(HX[2].Qcum, 1080), "hand example: Q_int = 360 C, Q_3 = 1080 C");
+ok(near(HX[1].Vw, 17) && near(HX[2].Vw, 16) && near(HX[2].Vc, 16), "V_k = V0 − (k − 1)·v_s (18, 17, 16 mL)");
+ok(near(HX[1].rem.EtOH.we, 1) && near(HX[2].rem.EtOH.we, 2.5) && near(HX[2].rem.EtOH.ce, 0.25), "removed so far Σ c_j·v_s = 1, 2.5 μmol (WE), 0.25 μmol (CE)");
+ok(near(HX[0].N.EtOH.tot, 19.8) && near(HX[1].N.EtOH.tot, 29.15) && near(HX[2].N.EtOH.tot, 34.75, 1e-9) && near(HX[2].N.EtOH.we, 31.3, 1e-9), "N_k = Σ chambers (c_k·V_k + Σ c_j·v_s) = 19.8, 29.15, 34.75 μmol");
+ok(near(HX[0].feCum.EtOH, F12 * 19.8e-6 / 360 * 100, 1e-9) && near(HX[0].feCum.EtOH, 6.3681, 1e-4) && near(HX[0].fe.EtOH, HX[0].feCum.EtOH, 1e-12), "FE_1 cumulative = interval = 6.3681 %");
+ok(near(HX[1].fe.EtOH, F12 * 9.35e-6 / 360 * 100, 1e-9) && near(HX[1].fe.EtOH, 3.0072, 1e-4), "interval FE_2 = n·F·(N_2 − N_1)/(Q_2 − Q_1) = 3.0072 %");
+ok(near(HX[2].feCum.EtOH, F12 * 34.75e-6 / 1080 * 100, 1e-9) && near(HX[2].feCum.EtOH, 3.7254, 1e-4), "cumulative FE_3 = n·F·N_3/Q_3 = 3.7254 %");
+ok(near(HX[1].j.EtOH, HX[1].fe.EtOH / 100 * 50, 1e-12), "interval partial j = FE_int/100·|I|/A");
+/* 7b. replacement with fresh electrolyte: V_k = V0, removed term unchanged */
+var hr = JSON.parse(JSON.stringify(hx)); hr.sampRep = true; var HR = S.computeAll(hr).wins;
+ok(near(HR[2].Vw, 18) && near(HR[2].rem.EtOH.we, 2.5) && near(HR[2].N.EtOH.we, 1800 * 18e-3 + 2.5, 1e-9) && near(HR[2].N.EtOH.tot, 32.4 + 2.5 + 3.6 + 0.25, 1e-9), "replacement: V_k = V0, N_k = c_k·V0 + Σ c_j·v_s (38.75 μmol)");
+/* 7c. dilution consistency: with replacement, a product made only before sample 1 (none later) must give N constant.
+   N_1 = c_1·V0. After withdrawing v_s and topping up, c_2 = c_1·(V0 − v_s)/V0 → N_2 = c_2·V0 + c_1·v_s = c_1·V0. */
+var hd = JSON.parse(JSON.stringify(hx)); hd.sampRep = true; hd.sampCh = "we"; var c1 = 1000, c2 = c1 * 17 / 18, c3 = c2 * 17 / 18;
+hd.liq = { 0: { c: { EtOH: { we: String(c1) } } }, 1: { c: { EtOH: { we: String(c2) } } }, 2: { c: { EtOH: { we: String(c3) } } } }; var HD = S.computeAll(hd).wins;
+ok(near(HD[1].N.EtOH.tot, 18, 1e-9) && near(HD[2].N.EtOH.tot, 18, 1e-9) && near(HD[2].fe.EtOH, 0, 1e-9), "replacement + no new product → N constant, interval FE 0 (dilution captured by c_k)");
+/* same check without replacement: concentration unchanged by withdrawal → N constant */
+var hn = JSON.parse(JSON.stringify(hd)); hn.sampRep = false; hn.liq = { 0: { c: { EtOH: { we: "1000" } } }, 1: { c: { EtOH: { we: "1000" } } }, 2: { c: { EtOH: { we: "1000" } } } }; var HN = S.computeAll(hn).wins;
+ok(near(HN[1].N.EtOH.tot, 18, 1e-9) && near(HN[2].N.EtOH.tot, 18, 1e-9), "no replacement + no new product → N constant (18 μmol)");
+/* single chamber: CE ignored */
+var hw = JSON.parse(JSON.stringify(hx)); hw.sampCh = "we"; var HW = S.computeAll(hw).wins;
+ok(near(HW[2].N.EtOH.tot, 31.3, 1e-9) && near(HW[2].Vc, 18), "catholyte-only: N = N_WE (31.3 μmol), CE not sampled (V stays 18 mL)");
+/* 7d. 6-sample case, constant production rate: if the cell makes r μmol per 2 h interval and all of it stays in the liquid,
+   c_k = (k·r − Σ_{j<k} c_j·v_s·1e-3)/V_k ·1e3 → FE_int and FE_cum constant and equal to r·n·F/Q_int. */
+var s6 = S.defaults(); s6.I_mA = "50"; s6.liqIds = ["EtOH", "nPrOH"]; s6.runH = "12"; s6.firstInj = "2026-11-26T10:15:00"; s6.sampCh = "both";
+s6.swaps = [1, 2, 3, 4, 5].map(function (h) { return { planned: S.toInputSGT(S.parseSGT("2026-11-26T10:00:00") + h * 7200e3), actual: "", salt: false, note: "" }; }); s6.final = { planned: "2026-11-26T22:00:00", actual: "", salt: false, note: "" };
+var rate = { EtOH: { we: 5, ce: 0.6 }, nPrOH: { we: 1.5, ce: 0.2 } }; s6.liq = {};
+["EtOH", "nPrOH"].forEach(function (id) { ["we", "ce"].forEach(function (side) { var removed = 0;
+  for (var k = 1; k <= 6; k++) { var V = 18 - (k - 1), c = (k * rate[id][side] - removed) / V * 1e3; (s6.liq[k - 1] = s6.liq[k - 1] || { c: {} }).c[id] = s6.liq[k - 1].c[id] || {}; s6.liq[k - 1].c[id][side] = String(c); removed += c * 1e-3; } }); });
+var W6 = S.computeAll(s6).wins, feE = 12 * S.F * 5.6e-6 / 360 * 100, feP = 18 * S.F * 1.7e-6 / 360 * 100;
+ok(W6.length === 6 && near(W6[5].Vw, 13) && near(W6[5].Qcum, 2160), "6 samples: V_6 = 13 mL, Q_6 = 2160 C");
+ok(W6.every(function (w, i) { return near(w.N.EtOH.tot, (i + 1) * 5.6, 1e-9) && near(w.N.nPrOH.tot, (i + 1) * 1.7, 1e-9); }), "6 samples: N_k = k·rate (both chambers summed)");
+ok(W6.every(function (w) { return near(w.fe.EtOH, feE, 1e-9) && near(w.feCum.EtOH, feE, 1e-9) && near(w.fe.nPrOH, feP, 1e-9) && near(w.tot, feE + feP, 1e-9) && near(w.totCum, feE + feP, 1e-9); }), "6 samples: constant rate → interval = cumulative FE (EtOH " + feE.toFixed(4) + " %, 1-propanol " + feP.toFixed(4) + " %)");
+var naive = 12 * S.F * (+s6.liq[5].c.EtOH.we * 13e-3 + +s6.liq[5].c.EtOH.ce * 13e-3) * 1e-6 / 2160 * 100;
+ok(naive < feE * 0.9, "ignoring the removed term would under-report FE_cum,6 (" + naive.toFixed(3) + " vs " + feE.toFixed(3) + " %)");
+/* missing earlier sample → later N unknown */
+var sm = JSON.parse(JSON.stringify(s6)); delete sm.liq[2]; var WM = S.computeAll(sm).wins;
+ok(!WM[2].has && !isFinite(WM[3].N.EtOH.tot) && !isFinite(WM[3].feCum.EtOH) && isFinite(WM[1].feCum.EtOH), "sample 3 missing → samples 4+ blank (removed amount unknown)");
+/* stability check uses interval FE time-weighted over blocks */
+var Ms = S.computeAll(s6); ok(Ms.chk.blocks.every(function (b) { return near(b.liqTW, feE + feP, 1e-9); }), "stability check: liquid FE per block from interval FE");
+/* 7e. untouched 1.5.1 autosave upgrades to sampling, an edited one keeps swaps */
+var a151 = SW(); a151.schema = 2; delete a151.liqMode; a151.inj[1] = { E: "-1.85", ppm: { H2: "3000" } };
+ok(S.isUntouchedSwapPlan(a151), "1.5.1 autosave with only GC data counts as untouched (→ sampling)");
+var a151e = JSON.parse(JSON.stringify(a151)); a151e.swaps[0].actual = "2026-11-26T11:52:00"; ok(!S.isUntouchedSwapPlan(a151e) && S.migrate(a151e).liqMode === "swap" && S.migrate(a151e).exFirst === true, "1.5.1 record with a logged swap stays in swap mode");
+var sampleTable = Ms.sch && S.computeAll(sp).sch.events.map(function (e) { var nj = S.computeAll(sp).sch.injections.reduce(function (b, j) { var d = Math.abs(j.ms - e.ms) / 1000; return !b || d < b.d ? { k: j.k, d: d, s: (e.ms - j.ms) / 1000 } : b; }, null);
+  return { sample: e.label, SGT: S.fmtClock(e.ms, true), nearest: "#" + nj.k, offset_s: Math.round(nj.s), betweenInj: e.before ? "#" + e.before + "–#" + (e.firstAfter || "—") : "" }; });
+
+console.table(sampleTable);
 console.table(table);
 console.log(JSON.stringify({ injections: sch.injections.length, last: S.fmtClock(sch.injections[66].ms), blocks: ranges, excludedByDefault: Object.keys(sch.defaultEx).map(Number), excludedPerBlock: sch.exPerBlock, windows: sch.windows.length, block1_FE_H2: +B0.fe.H2.m.toFixed(4) + " ± " + B0.fe.H2.sd.toFixed(4) + " %", drift_mV: K.driftMV, flagged: K.flagged.map(function (b) { return b + 1; }), pass: !fails.length }, null, 2));
 if (fails.length) { console.error("FAIL:\n - " + fails.join("\n - ")); process.exit(1); }
-console.log("PASS stability (2 h swaps + regeneration + migration + block averaging + liquid windows + stability check + DTA)");
+console.log("PASS stability (sampling mass balance + 2 h swaps + regeneration + migration + block averaging + liquid windows + stability check + DTA)");

@@ -22,7 +22,7 @@
       <div class="app-header__inner">
         <p class="app-header__eyebrow"><a class="st-back" href="../">← FE calculator</a></p>
         <h1 class="app-header__title">Stability test · 24 h CP</h1>
-        <p class="app-header__subtitle">Injection and swap schedule, block-averaged gas FE, liquid FE per electrolyte window, E vs t and a stability check. All times Singapore (SGT, UTC+8). Data stays on this device.</p>
+        <p class="app-header__subtitle">Injection and liquid-sampling schedule, block-averaged gas FE, liquid FE from accumulating samples (or per electrolyte window in swap mode), E vs t and a stability check. All times Singapore (SGT, UTC+8). Data stays on this device.</p>
       </div>
     </header>
 
@@ -36,7 +36,7 @@
       <!-- Live status -->
       <section class="st-live" id="st-live" aria-live="polite">
         <div class="st-live__item"><span class="st-live__k">Next injection</span><b class="st-live__v" id="lv-inj">—</b><span class="st-live__s" id="lv-inj-s"></span></div>
-        <div class="st-live__item"><span class="st-live__k">Next swap</span><b class="st-live__v" id="lv-swap">—</b><span class="st-live__s" id="lv-swap-s"></span></div>
+        <div class="st-live__item"><span class="st-live__k"><span class="m-sample">Next liquid sample</span><span class="m-swap">Next swap</span></span><b class="st-live__v" id="lv-swap">—</b><span class="st-live__s" id="lv-swap-s"></span></div>
         <div class="st-live__item"><span class="st-live__k">Run</span><b class="st-live__v" id="lv-run">—</b><span class="st-live__s" id="lv-run-s"></span></div>
       </section>
       <div class="st-msgs" id="st-msgs"></div>
@@ -78,8 +78,8 @@
           <label class="field"><span class="field__label">Run length (h)</span><input class="input" inputmode="decimal" data-s="runH"></label>
           <div class="field"><span class="field__label">Final collection</span><span class="st-static" id="st-final-at">—</span><span class="field__help">At the run end.</span></div>
           <label class="field"><span class="field__label">Gas block length (h)</span><input class="input" inputmode="decimal" data-s="blockH"></label>
-          <label class="field"><span class="field__label">Liquid sampling interval (h)</span><input class="input" inputmode="decimal" data-s="liqH"><span class="field__help">Default swaps every interval, placed mid-gap; logged swaps are kept when it changes.</span></label>
-          <label class="st-check gc-wide"><input type="checkbox" id="st-exfirst"><span>Exclude first injection after each swap (from its block average)</span></label>
+          <label class="field"><span class="field__label">Liquid sampling interval (h)</span><input class="input" inputmode="decimal" data-s="liqH"><span class="field__help"><span class="m-sample">Default sample times every interval, placed mid-gap; logged samples are kept when it changes.</span><span class="m-swap">Default swaps every interval, placed mid-gap; logged swaps are kept when it changes.</span></span></label>
+          <label class="st-check gc-wide"><input type="checkbox" id="st-exfirst"><span><span class="m-sample">Exclude first injection after each liquid sample (from its block average). Off by default: a syringe sample does not disturb the gas flow like a swap.</span><span class="m-swap">Exclude first injection after each swap (from its block average)</span></span></label>
           <div class="field gc-wide st-anchor">
             <span class="field__label">Re-anchor to the actual injection time</span>
             <div class="st-row">
@@ -97,12 +97,27 @@
         </div>
       </article>
 
-      <!-- 3 Swaps -->
+      <!-- 3 Liquid sampling / swaps -->
       <article class="calc-card" id="card-swaps">
-        <header class="calc-card__header"><h2 class="calc-card__title">3 · Electrolyte swaps</h2>
-          <p class="calc-card__desc">Liquid samples every <b id="st-liqh-lab">2</b> h: each swap sits mid-gap between two GC injections near its nominal mark, and windows run swap-to-swap. Keep swaps ≥ 5 min from an injection. Changing the interval regenerates the planned swaps but keeps logged times, ticks and notes.</p></header>
+        <header class="calc-card__header"><h2 class="calc-card__title"><span class="m-sample">3 · Liquid samples (HSGC)</span><span class="m-swap">3 · Electrolyte swaps</span></h2>
+          <p class="calc-card__desc m-sample">Every <b class="st-liqh-lab">2</b> h withdraw a liquid sample from each sampled chamber for headspace GC. The electrolyte stays in the cell, so liquid products accumulate. Each sample sits mid-gap between two GC injections near its nominal mark; keep it ≥ 5 min from an injection. The last sample is at the run end.</p>
+          <p class="calc-card__desc m-swap">Liquid samples every <b class="st-liqh-lab">2</b> h: each swap sits mid-gap between two GC injections near its nominal mark, and windows run swap-to-swap. Keep swaps ≥ 5 min from an injection. Changing the interval regenerates the planned swaps but keeps logged times, ticks and notes.</p></header>
         <div class="st-pad">
-          <div class="st-row"><button type="button" class="btn btn--ghost st-grow" id="sw-auto">Reset planned swaps to defaults</button></div>
+          <div class="field"><span class="field__label">Liquid mode</span>
+            <div class="seg" role="radiogroup" data-seg="liqMode"><button type="button" class="seg__btn" data-v="sample">Sample (electrolyte stays)</button><button type="button" class="seg__btn" data-v="swap">Swap electrolyte</button></div></div>
+          <div class="m-sample st-sampset">
+            <div class="field"><span class="field__label">Chambers sampled</span>
+              <div class="seg" role="radiogroup" data-seg="sampCh"><button type="button" class="seg__btn" data-v="both">Both</button><button type="button" class="seg__btn" data-v="we">Catholyte (WE)</button><button type="button" class="seg__btn" data-v="ce">Anolyte (CE)</button></div></div>
+            <div class="st-grid2">
+              <label class="field st-ch-we"><span class="field__label">Initial catholyte (WE) volume V₀ (mL)</span><input class="input" inputmode="decimal" data-s="V0w"></label>
+              <label class="field st-ch-we"><span class="field__label">Catholyte (WE) sample volume (mL)</span><input class="input" inputmode="decimal" data-s="vsW"></label>
+              <label class="field st-ch-ce"><span class="field__label">Initial anolyte (CE) volume V₀ (mL)</span><input class="input" inputmode="decimal" data-s="V0c"></label>
+              <label class="field st-ch-ce"><span class="field__label">Anolyte (CE) sample volume (mL)</span><input class="input" inputmode="decimal" data-s="vsC"></label>
+            </div>
+            <label class="st-check"><input type="checkbox" id="st-samprep"><span>Withdrawn volume replaced with fresh electrolyte</span></label>
+            <p class="gc-hint" id="st-samp-hint"></p>
+          </div>
+          <div class="st-row"><button type="button" class="btn btn--ghost st-grow" id="sw-auto"><span class="m-sample">Reset planned sample times to defaults</span><span class="m-swap">Reset planned swaps to defaults</span></button></div>
           <div id="st-swaps"></div>
         </div>
       </article>
@@ -136,10 +151,12 @@
 
       <!-- 6 Liquids -->
       <article class="calc-card" id="card-liq">
-        <header class="calc-card__header"><h2 class="calc-card__title">6 · Liquid FE per electrolyte window</h2>
-          <p class="calc-card__desc">FE = n·F·(c<sub>WE</sub>·V<sub>WE</sub> + c<sub>CE</sub>·V<sub>CE</sub>)/Q, Q = |I|·Δt from the actual swap times unless you enter a measured Q. Record volumes at each swap (evaporation).</p></header>
+        <header class="calc-card__header"><h2 class="calc-card__title"><span class="m-sample">6 · Liquid FE from samples</span><span class="m-swap">6 · Liquid FE per electrolyte window</span></h2>
+          <p class="calc-card__desc m-sample">Per chamber V<sub>k</sub> = V₀ − (k − 1)·v<sub>s</sub> (or V₀ if replaced); N<sub>k</sub> = c<sub>k</sub>·V<sub>k</sub> + Σ<sub>j&lt;k</sub> c<sub>j</sub>·v<sub>s</sub>, summed over sampled chambers. Cumulative FE = n·F·N<sub>k</sub>/Q<sub>k</sub>; interval FE = n·F·(N<sub>k</sub> − N<sub>k−1</sub>)/(Q<sub>k</sub> − Q<sub>k−1</sub>); Q from |I|·Δt at the actual sample times unless you enter a measured interval Q.</p>
+          <p class="calc-card__desc m-swap">FE = n·F·(c<sub>WE</sub>·V<sub>WE</sub> + c<sub>CE</sub>·V<sub>CE</sub>)/Q, Q = |I|·Δt from the actual swap times unless you enter a measured Q. Record volumes at each swap (evaporation).</p></header>
         <div class="st-pad">
           <div class="st-chart" id="ch-liq"></div>
+          <div class="m-sample" id="st-samp-table"></div>
           <div id="st-windows"></div>
         </div>
       </article>
@@ -157,7 +174,7 @@
       <!-- 8 E vs t -->
       <article class="calc-card" id="card-et">
         <header class="calc-card__header"><h2 class="calc-card__title">8 · E vs t</h2>
-          <p class="calc-card__desc">Live from the E at each injection; swaps marked. After the run, load the Gamry .DTA for the full CP trace (shown downsampled, exported in full).</p></header>
+          <p class="calc-card__desc">Live from the E at each injection; liquid samples (or swaps) marked. After the run, load the Gamry .DTA for the full CP trace (shown downsampled, exported in full).</p></header>
         <div class="st-pad">
           <div class="st-chart" id="ch-et"></div>
           <div class="st-row">
