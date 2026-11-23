@@ -16,7 +16,8 @@ self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
     return c.addAll(ASSETS.map(function (u) { return new Request(u, { cache: "reload" }); }));
   }));
-  // no skipWaiting here: the page shows "Update available" and asks us to activate
+  // v1.6.3: activate new versions immediately so phones never run stale JS
+  self.skipWaiting();
 });
 
 self.addEventListener("message", function (e) { if (e.data === "SKIP_WAITING") self.skipWaiting(); });
