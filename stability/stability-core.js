@@ -1,4 +1,4 @@
-/* Stability test core (v1.6.0: liquid sampling mode) — pure maths, schedule, Gamry .DTA parser and Origin-ready workbook builder.
+/* Stability test core (v1.7.0: 24 h run, 1697 s injections, one end liquid sample, optional minus on E) — pure maths, schedule, Gamry .DTA parser and Origin-ready workbook builder.
    UMD: window.StabCore in the browser, module.exports in node (test-stability.js, make-sample-stability.js).
    Product catalog, F, R, reference electrodes and iR/RHE formulas are copied verbatim from app.js (GC online FE);
    test-stability.js checks that the copy still matches app.js. */
@@ -158,24 +158,24 @@
   function blankSwap(planned) { return { planned: planned || "", actual: "", salt: false, note: "" }; }
   function defaults() {
     var d = {
-      schema: 6, runName: "", notes: "",
+      schema: 7, runName: "", notes: "",
       I_mA: "", area: "1", flow: "20", gasRef: "std", T: "298.15", P: "101325",
       pH: "", eref: "agcl_sat", E0: "0.197", slopeMode: "0591", irMode: "ci", Ru: "", fComp: "0",
-      runStart: "2026-11-23T10:00:00", firstInj: "2026-11-23T10:15:00", interval: "1287", blockH: "4", runH: "12", liqH: "1", exFirst: false, exInj1: true, vMin: "5",
-      liqMode: "sample", sampCh: "both", V0w: "18", V0c: "18", vsW: "1", vsC: "1", sampRep: false,
+      runStart: "2026-11-23T10:00:00", firstInj: "2026-11-23T10:15:00", interval: "1697", blockH: "4", runH: "24", liqH: "1", exFirst: false, exInj1: true, vMin: "5",
+      liqMode: "sample", liqPlan: "end", sampCh: "both", V0w: "15", V0c: "15", vsW: "1", vsC: "1", sampRep: false, Eneg: false,
       swaps: [],
-      final: { planned: "2026-11-23T22:00:00", actual: "", salt: false, note: "" },
+      final: { planned: "2026-11-24T10:00:00", actual: "", salt: false, note: "" },
       gasIds: DEFAULT_GAS.slice(), liqIds: DEFAULT_LIQ.slice(),
       inj: {}, liq: {}, h2Thresh: "5", guardS: "300"
     };
-    d.swaps = autoSwaps(d).map(blankSwap);
     return d;
   }
-  /* Schema 3 (v1.6.0): liqMode "sample" (default; 1 mL withdrawn for HSGC every liqH, electrolyte stays, products accumulate)
-     or "swap" (v1.5.x electrolyte swaps, kept for older records). Sampling inputs: sampCh both|we|ce, V0w/V0c initial
-     volumes (mL), vsW/vsC sample volume per chamber (mL), sampRep (withdrawn volume replaced with fresh electrolyte). */
+  /* Schema 3 (v1.6.0): liqMode "sample" (default) or "swap" (v1.5.x electrolyte swaps, kept for older records).
+     Schema 7 (v1.7.0): liqPlan "end" (default; one liquid sample from both chambers at the run end, V = V0, N = c_end·V0)
+     or "interval" (v1.6.x mid-run HSGC samples, kept for older records). Eneg: optional minus sign on injection potentials. */
   var SAMP_KEYS = ["sampCh", "V0w", "V0c", "vsW", "vsC", "sampRep"];
   function isSample(st) { return !!st && st.liqMode === "sample"; }
+  function isEndSample(st) { return isSample(st) && st.liqPlan !== "interval"; }
   function hasLiqData(L) {
     if (!L) return false;
     if (["Vw", "Vc", "Qm", "Qcum"].some(function (k) { return L[k] != null && String(L[k]).trim() !== ""; })) return true;
@@ -192,6 +192,8 @@
     if (o.vMin == null || o.vMin === "") o.vMin = d.vMin;
     if (o.exFirst == null) o.exFirst = o.liqMode === "swap";
     if (o.exInj1 == null) o.exInj1 = (o.schema || 1) >= 4; /* v1.6.1: pre-1.6.1 records keep their block averages (toggle off) */
+    if (o.Eneg == null) o.Eneg = false;
+    if (o.liqPlan !== "end" && o.liqPlan !== "interval") o.liqPlan = (o.schema || 1) >= 7 ? "end" : "interval"; /* pre-1.7 sample runs keep mid-run mass balance */
     if (!Array.isArray(o.swaps)) o.swaps = d.swaps;
     o.swaps = o.swaps.map(function (x) { return Object.assign(blankSwap(), x || {}); });
     o.final = Object.assign({ planned: toInputSGT(parseSGT(o.runStart) + pnum(o.runH) * 3600e3), actual: "", salt: false, note: "" }, o.final || {});
@@ -201,7 +203,7 @@
       o.gasIds = DEFAULT_GAS.filter(function (id) { return true; }); o.liqIds = DEFAULT_LIQ.slice();
       if (o.irMode !== "manual" && o.irMode !== "none") o.irMode = "ci";
     }
-    o.schema = 6;
+    o.schema = 7;
     return o;
   }
   /* The untouched v1.5.0 default plan (3 planned 6 h swaps, nothing logged, no liquid data). */
@@ -230,6 +232,30 @@
     return o;
   }
 
+  /* Nothing logged: no sample/swap annotations, no liquid concentrations or Q, no injection E or ppm. */
+  function isUnlogged(st) {
+    if (!st) return false;
+    if ((st.swaps || []).some(function (x) { return swapHasData(x); })) return false;
+    if (st.final && (String(st.final.actual || "").trim() || st.final.pinned || st.final.salt || String(st.final.note || "").trim())) return false;
+    if (Object.keys(st.liq || {}).some(function (k) { return hasLiqData(st.liq[k]); })) return false;
+    return !Object.keys(st.inj || {}).some(function (k) { var r = st.inj[k] || {}; return String(r.E || "").trim() || Object.keys(r.ppm || {}).some(function (id) { return String(r.ppm[id] || "").trim(); }); });
+  }
+  /* Unlogged sampling run still on the v1.6 default start with an older 12 h / hourly or 24 h mid-run plan → safe to move to v1.7.0 (24 h, 1697 s, one end sample, V0 15 mL). */
+  function needsEndSampleUpgrade(st) {
+    if (!isSample(st) || !isUnlogged(st) || st.runStart !== "2026-11-23T10:00:00") return false;
+    if (st.liqPlan === "end" && String(st.interval) === "1697" && String(st.runH) === "24") return false;
+    return true;
+  }
+  function applyEndSampleDefaults(st) {
+    var d = defaults(), o = Object.assign({}, st);
+    o.runH = d.runH; o.interval = d.interval; o.liqPlan = "end"; o.schema = 7; o.exFirst = false;
+    if (o.V0w == null || o.V0w === "" || String(o.V0w) === "18") o.V0w = d.V0w;
+    if (o.V0c == null || o.V0c === "" || String(o.V0c) === "18") o.V0c = d.V0c;
+    o.swaps = []; o.liq = o.liq && o.liq[0] && !((st.swaps || []).length) ? { 0: o.liq[0] } : {};
+    o.final = Object.assign({}, o.final || {});
+    if (!o.final.pinned) o.final.planned = toInputSGT(parseSGT(o.runStart) + pnum(o.runH) * 3600e3);
+    return o;
+  }
   /* A pre-1.6 autosave with no swap annotations and no liquid data (only the plan, maybe GC data): safe to switch to sampling. */
   function isUntouchedSwapPlan(st) {
     if (!st || (st.schema || 1) >= 3 || !Array.isArray(st.swaps)) return false;
@@ -264,7 +290,7 @@
     var smp = isSample(st); out.mode = smp ? "sample" : "swap";
     /* internal type stays "swap" for the intermediate events in both modes (same placement/guard/exclusion logic) */
     var evs = (st.swaps || []).map(function (s, i) { return { type: "swap", idx: i, label: (smp ? "Sample " : "Swap ") + (i + 1), src: s }; });
-    evs.push({ type: "final", idx: evs.length, label: smp ? "Sample " + (evs.length + 1) + " (final)" : "Final collection", src: st.final || { planned: toInputSGT(tEnd) } });
+    evs.push({ type: "final", idx: evs.length, label: smp ? (isEndSample(st) ? "End liquid sample" : "Sample " + (evs.length + 1) + " (final)") : "Final collection", src: st.final || { planned: toInputSGT(tEnd) } });
     var prev = t0;
     evs.forEach(function (e) {
       var pl = parseSGT(e.src.planned), ac = parseSGT(e.src.actual);
@@ -287,9 +313,11 @@
     if (st.exInj1 !== false && out.injections.length && !out.defaultEx[1]) out.defaultEx[1] = "the run start";
     if (smp) {
       var cf = sampCfg(st), K = evs.filter(function (e) { return !e.skip; }).length, vmin = pnum(st.vMin); if (!isFinite(vmin)) vmin = 5;
+      var endOnly = isEndSample(st);
       [["we", "catholyte (WE)", cf.V0w, cf.vsW], ["ce", "anolyte (CE)", cf.V0c, cf.vsC]].forEach(function (x) {
         if (!cf[x[0]]) return;
         if (!(x[2] > 0)) out.errors.push("Initial " + x[1] + " volume V0 must be > 0 mL.");
+        else if (endOnly) { /* V stays at V0: no mid-run withdrawals, no v_s correction */ }
         else if (!(x[3] > 0)) out.errors.push("Sample volume v_s for the " + x[1] + " must be > 0 mL.");
         else if (!cf.rep && x[2] - (K - 1) * x[3] <= 0) out.errors.push("The " + x[1] + " runs dry: V0 " + x[2] + " mL − " + (K - 1) + " × " + x[3] + " mL ≤ 0 before the last sample (" + K + " samples). Use a longer sampling interval, a smaller v_s or a larger V0.");
         else if (!cf.rep && x[2] - (K - 1) * x[3] < vmin) out.warnings.push("The " + x[1] + " drops to " + +(x[2] - (K - 1) * x[3]).toFixed(3) + " mL before the last sample, below the " + vmin + " mL minimum. Fewer samples, a smaller v_s or a larger V0 needed.");
@@ -307,6 +335,7 @@
   /* Default swaps: for each nominal mark t0 + k·liqH (k = 1 … runH/liqH − 1) take the GC gap that contains the mark
      (the gap nearest to it) and place the swap at that gap's midpoint, floored to the second. Duplicates are dropped. */
   function autoSwapsDetail(st, liqH) {
+    if (isEndSample(st)) return [];
     var s = buildSchedule(Object.assign({}, st, { swaps: [], final: { planned: st.final && st.final.planned || "" } }));
     if (!s.injections.length) return [];
     liqH = liqH || pnum(st.liqH) || 2; if (!(liqH > 0)) return [];
@@ -326,6 +355,12 @@
      the nearest new slot (by its logged, else planned, time); a hand-set planned time stays pinned. With resetPinned the
      hand-set planned times are dropped (logged times are still kept). Returns { swaps, liq, lost } or null. */
   function regenSwaps(st, resetPinned) {
+    if (isEndSample(st)) {
+      var oldE = st.swaps || [], oldL = st.liq || {}, liqE = {};
+      if (oldL[oldE.length]) liqE[0] = oldL[oldE.length];
+      else if (!oldE.length && oldL[0]) liqE[0] = oldL[0];
+      return { swaps: [], liq: liqE, lost: [] };
+    }
     var auto = autoSwaps(st); if (!auto.length) return null;
     var old = st.swaps || [], oldLiq = st.liq || {}, slots = auto.map(blankSwap), liq = {}, used = {}, lost = [];
     var cand = old.map(function (x, i) {
@@ -371,6 +406,14 @@
     var Ec = c.ci ? (isFinite(E) ? E : NaN) : eCorr(E, IA, c.Ru, c.fComp);
     return { E: E, Ec: Ec, Er: eRhe(Ec, c.E0, c.pH, c.slope, c.noPh) };
   }
+  /* v1.7.0: optional minus on the potential at each injection. Type the magnitude; when the sign is on,
+     E_used = −|E_entered| (already-negative entries stay negative). Per-injection rec.Eneg overrides the run-level st.Eneg. */
+  function injEneg(rec, st) { return rec && rec.Eneg != null ? !!rec.Eneg : !!(st && st.Eneg); }
+  function signedE(rec, st) {
+    var E = pnum(rec && rec.E);
+    if (!isFinite(E)) return NaN;
+    return injEneg(rec, st) ? -Math.abs(E) : E;
+  }
 
   /* ---- per-injection gas FE ----
      ṅ_gas = P·(flow·1e-6/60)/(R·T);  FE_i = n_i·F·ppm_i·1e-6·ṅ_gas/|I|·100;  j_i = FE_i/100·|I|/A.
@@ -384,7 +427,7 @@
       var r = { k: j.k, ms: j.ms, el: j.el, h: j.h, block: j.block, has: has, ex: ex, exDefault: !!dEx,
         reason: ex ? (rec.ex === true && !dEx ? "excluded (manual)" : rec.ex == null ? (dEx === "the run start" ? "first injection of the run" : "first after " + dEx.toLowerCase()) : "excluded (manual)") : (has ? "" : "no GC data"),
         fe: {}, j: {}, ppm: {}, feTot: NaN, feC: NaN };
-      var e = eChain(pnum(rec.E), c); r.E = e.E; r.Ec = e.Ec; r.Er = e.Er; r.Eb = c.basis === "RHE" ? e.Er : e.Ec;
+      var e = eChain(signedE(rec, st), c); r.Eent = pnum(rec.E); r.Eneg = injEneg(rec, st); r.E = e.E; r.Ec = e.Ec; r.Er = e.Er; r.Eb = c.basis === "RHE" ? e.Er : e.Ec;
       if (has && c.okGas) {
         var tot = 0, cs = 0;
         st.gasIds.forEach(function (id) {
@@ -462,7 +505,44 @@
   }
   function liquidSamples(st, sch, c) {
     c = c || cond(st);
-    var cfg = sampCfg(st), out = [], prev = null, Qcum = 0, kk = 0, lastMs = sch.t0;
+    var cfg = sampCfg(st);
+    if (isEndSample(st)) {
+      /* One sample at the run end. No mid-run withdrawals: V = V0, N = Σ_chambers c_end·V0, FE = n·F·N/Q_total over the whole run.
+         Q_total = |Q_cum| when entered (Gamry, sign ignored), else |I|·(t_end − t0). Interval liquid FE is not defined. */
+      var outE = [], Qrun = 0, lastE = sch.t0;
+      sch.events.forEach(function (e, i) {
+        var L = (st.liq || {})[i] || {}, dt = (e.ms - lastE) / 1000; lastE = e.ms;
+        var Qc = c.IA * dt, Qcm = Math.abs(pnum(L.Qcum)), hasQc = isFinite(Qcm) && Qcm > 0;
+        Qrun = hasQc ? Qcm : Qrun + Qc;
+        var o = { w: i, k: 1, label: e.label, logged: e.logged, ms: e.ms, startMs: sch.t0, endMs: e.ms, dt: (e.ms - sch.t0) / 1000,
+          tStart: 0, tEnd: (e.ms - sch.t0) / 3600e3, tH: (e.ms - sch.t0) / 3600e3, elS: (e.ms - sch.t0) / 1000,
+          elPlan: (e.planned - sch.t0) / 1000, elAct: e.logged ? (e.actual - sch.t0) / 1000 : NaN,
+          Qcalc: Qc, Qm: NaN, Qcm: hasQc ? Qcm : NaN, QcmRaw: hasQc ? pnum(L.Qcum) : NaN, Q: Qrun, Qcum: Qrun,
+          Qsrc: hasQc ? "measured cumulative Q" : "|I|·Δt",
+          Vw: cfg.we ? cfg.V0w : cfg.V0w, Vc: cfg.ce ? cfg.V0c : cfg.V0c,
+          has: sampHas(L, st.liqIds, cfg), c: {}, rem: {}, N: {}, feCum: {}, fe: {}, j: {}, tot: NaN, totCum: NaN, any: false, endOnly: true };
+        o.tMid = (o.tStart + o.tEnd) / 2; o.any = o.has;
+        var tc = 0, nOk = 0;
+        st.liqIds.forEach(function (id) {
+          var cc = (L.c || {})[id] || {}, cw = pnum(cc.we), ce = pnum(cc.ce), n = nE(id);
+          o.c[id] = { we: cw, ce: ce }; o.hasP = o.hasP || {};
+          var hp = (cfg.we && isFinite(cw)) || (cfg.ce && isFinite(ce));
+          o.hasP[id] = hp;
+          o.rem[id] = { we: 0, ce: 0 };
+          var Nw = hp ? (isFinite(cw) ? cw : 0) * o.Vw * 1e-3 : NaN, Nc = hp ? (isFinite(ce) ? ce : 0) * o.Vc * 1e-3 : NaN;
+          var Nt = hp ? (cfg.we ? Nw : 0) + (cfg.ce ? Nc : 0) : NaN;
+          o.N[id] = { we: Nw, ce: Nc, tot: Nt };
+          o.feCum[id] = isFinite(Nt) && o.Qcum > 0 ? n * F * Nt * 1e-6 / o.Qcum * 100 : NaN;
+          o.fe[id] = NaN; /* interval liquid FE is not used when there is only the end sample */
+          o.j[id] = isFinite(o.feCum[id]) ? o.feCum[id] / 100 * c.jtot : NaN;
+          if (isFinite(o.feCum[id])) { nOk++; tc += o.feCum[id]; }
+        });
+        o.totCum = nOk ? tc : NaN; o.tot = NaN;
+        outE.push(o);
+      });
+      return outE;
+    }
+    var out = [], prev = null, Qcum = 0, kk = 0, lastMs = sch.t0;
     sch.events.forEach(function (e, i) {
       /* v1.6.4: a sample marked "not taken" withdraws nothing and is left out of the mass balance (zero-width placeholder keeps indices) */
       if (e.skip) { out.push({ w: i, k: null, skip: true, label: e.label, logged: e.logged, ms: e.ms, startMs: e.ms, endMs: e.ms, dt: 0, tStart: (e.ms - sch.t0) / 3600e3, tEnd: (e.ms - sch.t0) / 3600e3, tMid: (e.ms - sch.t0) / 3600e3, tH: (e.ms - sch.t0) / 3600e3, elS: (e.ms - sch.t0) / 1000, elPlan: (e.planned - sch.t0) / 1000, elAct: NaN, has: false, hasP: {}, c: {}, rem: {}, N: {}, feCum: {}, fe: {}, j: {}, tot: NaN, totCum: NaN, Q: 0, Qcum: Qcum, any: false }); return; }
@@ -560,7 +640,7 @@
       var h = hasH2 && b.fe.H2 ? b.fe.H2 : { m: NaN, sd: NaN, n: 0 }, d = h.m - base;
       var ov = overlapW(sch, wins, b.b), liq = 0, okL = ov.length > 0;
       ov.forEach(function (x) { var t = wins[x.w].tot; if (isFinite(t)) liq += t * x.f; else okL = false; });
-      var lt = okL ? liq : NaN;
+      var lt = isEndSample(st) ? NaN : (okL ? liq : NaN); /* end-sample FE is over the whole run, not per block */
       return { b: b.b, tMid: b.tMid, n: b.n, nEx: b.nEx, E: b.Eb.m, dE: isFinite(b.Eb.m) && o.first ? (b.Eb.m - o.first.Eb.m) * 1000 : NaN,
         h2: h.m, h2sd: h.sd, dH2: d, flag: isFinite(d) && d > thr, gasC: b.carbon.m, liqTW: lt, ov: ov,
         carbonTot: isFinite(b.carbon.m) && isFinite(lt) ? b.carbon.m + lt : NaN, feTot: isFinite(b.tot.m) && isFinite(lt) ? b.tot.m + lt : NaN };
@@ -703,6 +783,7 @@
     meta("pH", "Electrolyte pH", num(st.pH), "", "Blank → no RHE conversion.", "0.00");
     meta("slope", "Nernst slope", c.slope, "V per pH", st.slopeMode === "nernst" ? "2.303·R·T/F" : "0.0591 V (25 °C)", "0.00000");
     meta("ir", "iR mode", c.ir === "manual" ? "Manual" : c.ir === "none" ? "None" : "CI", "", c.ir === "none" ? "None: no iR correction, E_corr = E as measured (uncompensated; Ru_unc not applied)." : c.ci ? "Current interrupt: compensated in real time by the potentiostat, E_corr = E (Ru_unc = 0)." : "Manual: E_corr = E + |I|·Ru_unc (cathodic).");
+    meta("Eneg", "Minus sign on injection potentials (default)", st.Eneg ? 1 : 0, "", "1 = E = −|E_entered| unless an injection overrides it. 0 = use E_entered as typed. See GC_injections “Minus sign applied”.", "0");
     meta("Ru", "Ru", num(st.Ru), "Ω", "", "0.00");
     meta("f", "% compensated during run", num(st.fComp), "%", "Capped at 95 %; 100 → no correction.", "0");
     meta("Ruu", "Ru_unc", Fm('IF(OR(' + MR("ir") + '="CI",' + MR("ir") + '="None"),0,IF(N(' + MR("f") + ')>=100,0,IF(' + MR("Ru") + '="","",' + MR("Ru") + '*(1-MIN(N(' + MR("f") + '),95)/100))))', c.RuUnc), "Ω", "Ru_unc = Ru·(1 − min(f,95)/100)", "0.000");
@@ -711,18 +792,22 @@
     meta("iv", "Injection interval", num(st.interval), "s", "t_k = t_first + (k − 1)·interval", "0.###");
     meta("bl", "Gas block length", num(st.blockH), "h", "block = floor((t_k − t0)/block length)", "0.##");
     meta("rl", "Run duration", num(st.runH), "h", "Run end = t0 + duration (" + fmtISO(sch.tEnd) + " SGT); injections up to the run end only (" + sch.injections.length + ").", "0.##");
-    meta("liqMode", "Liquid mode", smp ? "Sampling" : "Swap", "", smp ? "Liquid samples (v_s per sampled chamber) withdrawn for headspace GC (HSGC); the electrolyte stays in the cell, so liquid products accumulate (see Liquid_samples)." : "Electrolyte swapped at each event; liquid FE per swap-to-swap window (see Liquid_windows).");
+    meta("liqMode", "Liquid mode", smp ? (isEndSample(st) ? "End sample" : "Sampling") : "Swap", "", smp ? (isEndSample(st) ? "One liquid sample at the run end from each sampled chamber; V = V0, N = c_end·V0, FE = n·F·N/Q_total (see Liquid_samples)." : "Liquid samples (v_s per sampled chamber) withdrawn for headspace GC (HSGC); the electrolyte stays in the cell, so liquid products accumulate (see Liquid_samples).") : "Electrolyte swapped at each event; liquid FE per swap-to-swap window (see Liquid_windows).");
     meta("liqH", "Liquid sampling interval", num(st.liqH), "h", (smp ? "Default sample times" : "Default swaps") + ": for each nominal mark t0 + k·interval (k = 1 … run/interval − 1), the midpoint of the GC gap containing the mark; " + (smp ? "last sample" : "final collection") + " at the run end. " + (smp ? sch.events.length + " samples (" + (sch.events.length - 1) + " mid-run + final)." : sch.events.filter(function (e) { return e.type === "swap"; }).length + " swaps + final = " + sch.windows.length + " liquid windows."), "0.##");
     if (smp) {
       meta("sampW", "Catholyte (WE) sampled (1 = yes)", cfg.we ? 1 : 0, "", "Chambers sampled: " + (cfg.ch === "both" ? "both" : cfg.ch === "we" ? "catholyte (WE) only" : "anolyte (CE) only") + ". An unsampled chamber is not counted in N_k.", "0");
       meta("sampC", "Anolyte (CE) sampled (1 = yes)", cfg.ce ? 1 : 0, "", "", "0");
       meta("V0w", "Initial catholyte volume V0,WE", isFinite(cfg.V0w) ? cfg.V0w : null, "mL", "Volume at t0.", "0.00");
       meta("V0c", "Initial anolyte volume V0,CE", isFinite(cfg.V0c) ? cfg.V0c : null, "mL", "Volume at t0.", "0.00");
-      meta("vsW", "Sample volume v_s,WE", isFinite(cfg.vsW) ? cfg.vsW : null, "mL", "Withdrawn from the catholyte at each sample.", "0.000");
-      meta("vsC", "Sample volume v_s,CE", isFinite(cfg.vsC) ? cfg.vsC : null, "mL", "Withdrawn from the anolyte at each sample.", "0.000");
+      if (!isEndSample(st)) {
+        meta("vsW", "Sample volume v_s,WE", isFinite(cfg.vsW) ? cfg.vsW : null, "mL", "Withdrawn from the catholyte at each sample.", "0.000");
+        meta("vsC", "Sample volume v_s,CE", isFinite(cfg.vsC) ? cfg.vsC : null, "mL", "Withdrawn from the anolyte at each sample.", "0.000");
+      }
       meta("vMin", "Minimum chamber volume (warning)", num(st.vMin), "mL", "Warn when a chamber would drop below this before the last sample.", "0.0");
-      meta("skipN", "Samples marked not taken", sch.events.filter(function (e) { return e.skip; }).map(function (e) { return e.label; }).join(", ") || "none", "", "Not withdrawn; left out of Liquid_samples and of the mass balance (V_k counts only samples taken).");
-      meta("rep", "Withdrawn volume replaced with fresh electrolyte (1 = yes)", cfg.rep ? 1 : 0, "", cfg.rep ? "V_k = V0 for every sample." : "No replacement: V_k = V0 − (k − 1)·v_s.", "0");
+      if (!isEndSample(st)) {
+        meta("skipN", "Samples marked not taken", sch.events.filter(function (e) { return e.skip; }).map(function (e) { return e.label; }).join(", ") || "none", "", "Not withdrawn; left out of Liquid_samples and of the mass balance (V_k counts only samples taken).");
+        meta("rep", "Withdrawn volume replaced with fresh electrolyte (1 = yes)", cfg.rep ? 1 : 0, "", cfg.rep ? "V_k = V0 for every sample." : "No replacement: V_k = V0 − (k − 1)·v_s.", "0");
+      }
     }
     meta("exFirst", "Exclude first injection after each " + evW, st.exFirst === false ? "No" : "Yes", "", "Default exclusions per gas block: " + (sch.exPerBlock || []).map(function (n, i) { return "B" + (i + 1) + " " + n; }).join(", ") + ". Manual per-injection overrides apply on top.");
     meta("guard", (smp ? "Sample" : "Swap") + "–injection guard", sch.guard, "s", (smp ? "Samples" : "Swaps") + " closer than this to an injection are flagged.", "0");
@@ -731,9 +816,16 @@
     var notes = [
       ["Gas FE", "FE_i (%) = n_i·F·(ppm_i·1e-6)·ṅ_gas / |I| ·100. A blank ppm means not measured and stays blank (enter 0 for not detected); totals sum the entered products."],
       ["Partial j", "j_i (mA cm^-2) = FE_i/100 · |I|/A"],
-      ["Potential", "E_corr = E (CI) or E + |I|·Ru_unc (manual);  E_RHE = E_corr + E°ref + slope·pH"],
+      ["Potential", "E is the potential at the injection, after any minus-sign option (E = −|E_entered| when the sign is on, else E_entered as typed). E_corr = E (CI or none) or E + |I|·Ru_unc (manual);  E_RHE = E_corr + E°ref + slope·pH"],
       ["Blocks", "Block averages = arithmetic mean and sample SD (n − 1) over included injections. Included = has GC data and not excluded. " + (smp ? "Setting “Exclude first injection after each liquid sample” (default off in sampling mode: a syringe sample does not disturb the gas flow the way a swap does) is " + (st.exFirst === false ? "off" : "on") + "; see GC_block_avg “n excluded”." : "The first injection after each electrolyte swap is excluded by default (setting “Exclude first injection after each swap”; see GC_block_avg “n excluded”).") + " Block formulas reference the rows included at export; re-export from the app after changing exclusions."]
-    ].concat(smp ? [
+    ].concat(smp && isEndSample(st) ? [
+      ["Liquid sampling", "One liquid sample is taken from each sampled chamber at the end of the run for headspace GC. No mid-run withdrawals."],
+      ["Volume", "V = V0, the initial chamber volume. Nothing is removed during the run, so the volume at the end sample is V0. Evaporation and crossover of volume are not modelled."],
+      ["Mass balance", "Moles of product at the end, per chamber: N_end = c_end·V0. Total N = N_WE + N_CE over the sampled chambers. In μmol: c (μM) × V (mL) × 1e-3. A blank c means not measured and stays blank (enter 0 for not detected); a blank c in the other chamber of a product entered in one chamber counts as 0. Totals sum the products with values. Product lost to the gas stream (volatile species stripped by the CO2 flow) is not counted."],
+      ["Charge", "Q_total (charge from t0 to the end sample) = |Q_cum measured| when entered (e.g. read in Gamry Echem Analyst up to elapsed_s; sign ignored), else |I|·(t_end − t0) with t_0 = run start (logged end-sample time when logged, else planned). elapsed_s = seconds from t0."],
+      ["Liquid FE", "FE (%) = n·F·N·1e-6/Q_total·100, over the whole run. There is no interval liquid FE (only one sample). Partial j (mA cm^-2) = FE/100·|I|/A."],
+      ["Liquid FE on blocks", "Stability_summary does not assign the whole-run liquid FE to individual gas blocks (that would treat a run-average as a per-block value)."]
+    ] : smp ? [
       ["Liquid sampling", "A liquid sample of v_s (mL) is withdrawn from each sampled chamber for headspace GC at every sample time; the rest of the electrolyte stays in the cell, so liquid products ACCUMULATE over the run. Sample k = 1…K (sample K = final, at the run end)."],
       ["Volume", "V_k = volume in the chamber just before sample k is drawn. No replacement: V_k = V0 − (k − 1)·v_s. Replacement with fresh electrolyte: V_k = V0. Evaporation and crossover of volume are not modelled."],
       ["Mass balance", "Moles of product made up to sample k, per chamber: N_k = c_k·V_k + Σ_{j<k} c_j·v_s  (what is in the chamber now + what earlier samples removed). In μmol: c (μM) × V (mL) × 1e-3. With replacement the removed term is identical: the fresh electrolyte brings no product, it only dilutes, and that dilution is already in the measured c_k (c_k·V0 is the amount left in the chamber). Total N_k = N_k,WE + N_k,CE over the sampled chambers. A blank c means not measured and stays blank (enter 0 for not detected); a blank c in the other chamber of a product entered in one chamber counts as 0. If a product was not measured in an earlier sample, its removed amount is unknown and its later N_k are left blank. Totals sum the products with values. Product lost to the gas stream (volatile species stripped by the CO2 flow) is not counted."],
@@ -756,7 +848,7 @@
     var G = {};
     G.k = shG.col("Injection #", "0", 11); G.b = shG.col("Block", "0", 8); G.clk = shG.col("Clock (SGT)", "@", 20); G.ts = shG.col("t (s)", "0", 10); G.th = shG.col("t (h)", "0.000", 9);
     G.inc = shG.col("Included (1/0)", "0", 10); G.st = shG.col("Status", "@", 20); G.has = shG.col("Has GC data (1/0)", "0", 10);
-    G.E = shG.col("E (V vs ref)", "0.000", 11); G.Ec = shG.col("E_corr (V vs ref)", "0.000", 12); G.Er = shG.col("E_RHE (V)", "0.000", 11);
+    G.Eent = shG.col("E entered (V)", "0.000", 11); G.Eneg = shG.col("Minus sign applied (1/0)", "0", 10); G.E = shG.col("E (V vs ref)", "0.000", 11); G.Ec = shG.col("E_corr (V vs ref)", "0.000", 12); G.Er = shG.col("E_RHE (V)", "0.000", 11);
     G.fe = {}; gas.forEach(function (p) { G.fe[p.id] = shG.col("FE " + prodDisplay(p) + " (%)", "0.00"); });
     G.tot = shG.col("FE total gas (%)", "0.00"); G.cb = shG.col("FE gas carbon products (%)", "0.00");
     G.j = {}; gas.forEach(function (p) { G.j[p.id] = shG.col("j " + prodDisplay(p) + " (mA cm^-2)", "0.000"); });
@@ -766,7 +858,9 @@
       var n = i + 2, rec = (st.inj || {})[r.k] || {}; rowOf[r.k] = n;
       shG.set(G.k + n, r.k); shG.set(G.b + n, r.block + 1); shG.set(G.clk + n, fmtISO(r.ms)); shG.set(G.ts + n, Math.round(r.el * 1000) / 1000);
       shG.set(G.th + n, Fm(G.ts + n + "/3600", r.el / 3600)); shG.set(G.inc + n, r.included ? 1 : 0); shG.set(G.st + n, r.reason || "included"); shG.set(G.has + n, r.has ? 1 : 0);
-      shG.set(G.E + n, isFinite(r.E) ? r.E : null);
+      shG.set(G.Eent + n, isFinite(r.Eent) ? r.Eent : null);
+      shG.set(G.Eneg + n, isFinite(r.Eent) ? (r.Eneg ? 1 : 0) : null);
+      shG.set(G.E + n, Fm('IF(' + G.Eent + n + '="","",IF(' + G.Eneg + n + "=1,-ABS(" + G.Eent + n + ")," + G.Eent + n + "))", isFinite(r.E) ? r.E : ""));
       shG.set(G.Ec + n, Fm('IF(OR(' + G.E + n + '="",' + MR("Ruu") + '=""),"",' + G.E + n + "+" + MR("I") + "/1000*" + MR("Ruu") + ")", r.Ec));
       shG.set(G.Er + n, Fm('IF(' + G.Ec + n + '="","",IF(' + MR("rhe") + "=1," + G.Ec + n + ',IF(' + MR("pH") + '="","",' + G.Ec + n + "+" + MR("E0") + "+" + MR("slope") + "*" + MR("pH") + ")))", r.Er));
       gas.forEach(function (p) {
@@ -834,7 +928,48 @@
     });
     shL.finish(); shL.ws.views = [{ state: "frozen", xSplit: 1, ySplit: 1 }];
     }
+    function buildEndSampleSheet() {
+      /* one row: the end sample. V = V0, N = c·V0, FE = n·F·N/Q_total. No interval FE, no removed term. */
+      L.k = shL.col("Sample #", "0", 9); L.ev = shL.col("Sample", "@", 22); L.clk = shL.col("Clock (SGT)", "@", 20);
+      L.ep = shL.col("elapsed_s planned from t0 (s)", "0", 11); L.ea = shL.col("elapsed_s logged from t0 (s)", "0", 11); L.ts = shL.col("elapsed_s used (s)", "0", 11); L.th = shL.col("t (h)", "0.000", 9);
+      L.I = shL.col("|I| (mA)", "0.000", 9); L.Qc = shL.col("Q = |I|·t (C)", "0.00", 11); L.Qm = shL.col("Q_cum measured from t0, |Q| (C)", "0.00", 12);
+      L.Qk = shL.col("Q_total used (C)", "0.00", 11);
+      L.Vw = shL.col("V catholyte WE V0 (mL)", "0.000", 12); L.Vc = shL.col("V anolyte CE V0 (mL)", "0.000", 12); L.has = shL.col("Has data (1/0)", "0", 9);
+      L.fc = {}; liq.forEach(function (p) { L.fc[p.id] = shL.col("FE " + prodDisplay(p) + " (%)", "0.00"); }); L.tc = shL.col("FE total liquid (%)", "0.00");
+      L.j = {}; liq.forEach(function (p) { L.j[p.id] = shL.col("j " + prodDisplay(p) + " (mA cm^-2)", "0.000"); });
+      L.cw = {}; L.cc = {}; L.Nw = {}; L.Nc = {}; L.Nt = {};
+      liq.forEach(function (p) { var d = prodDisplay(p);
+        L.cw[p.id] = shL.col("c " + d + " catholyte WE (μM)", "0.0"); L.cc[p.id] = shL.col("c " + d + " anolyte CE (μM)", "0.0");
+        L.Nw[p.id] = shL.col("N " + d + " WE (μmol)", "0.0000"); L.Nc[p.id] = shL.col("N " + d + " CE (μmol)", "0.0000"); L.Nt[p.id] = shL.col("N " + d + " total (μmol)", "0.0000"); });
+      function v(x) { return isFinite(x) ? x : ""; }
+      wins.filter(function (w) { return !w.skip; }).forEach(function (w, i) {
+        var n = i + 2; lRow[w.w] = n;
+        shL.set(L.k + n, w.k); shL.set(L.ev + n, w.label + (w.logged ? " (logged)" : " (planned)")); shL.set(L.clk + n, fmtISO(w.ms));
+        shL.set(L.ep + n, isFinite(w.elPlan) ? Math.round(w.elPlan * 1000) / 1000 : null); shL.set(L.ea + n, isFinite(w.elAct) ? Math.round(w.elAct * 1000) / 1000 : null);
+        shL.set(L.ts + n, Fm('IF(' + L.ea + n + '="",' + L.ep + n + "," + L.ea + n + ")", Math.round(w.elS * 1000) / 1000)); shL.set(L.th + n, Fm(L.ts + n + "/3600", w.tH));
+        shL.set(L.I + n, Fm(MR("I"), c.I_mA));
+        shL.set(L.Qc + n, Fm(L.I + n + "/1000*" + L.ts + n, isFinite(w.Qcalc) ? w.Qcalc : w.Qcum)); shL.set(L.Qm + n, isFinite(w.QcmRaw) ? w.QcmRaw : null);
+        shL.set(L.Qk + n, Fm("IF(N(" + L.Qm + n + ")<>0,ABS(" + L.Qm + n + ")," + L.Qc + n + ")", w.Qcum));
+        shL.set(L.Vw + n, Fm("IF(" + MR("sampW") + '=0,"",' + MR("V0w") + ")", w.Vw));
+        shL.set(L.Vc + n, Fm("IF(" + MR("sampC") + '=0,"",' + MR("V0c") + ")", w.Vc));
+        shL.set(L.has + n, w.has ? 1 : 0);
+        liq.forEach(function (p) {
+          var id = p.id, cv = w.c[id] || {}, cw = L.cw[id], cc = L.cc[id], Nw = L.Nw[id], Nc = L.Nc[id], Nt = L.Nt[id], nn = MR("n_" + id);
+          function HP(r) { return "OR(AND(" + MR("sampW") + "=1," + cw + r + '<>""),AND(' + MR("sampC") + "=1," + cc + r + '<>""))'; }
+          shL.set(cw + n, isFinite(cv.we) ? cv.we : null); shL.set(cc + n, isFinite(cv.ce) ? cv.ce : null);
+          shL.set(Nw + n, Fm('IF(NOT(' + HP(n) + '),"",N(' + cw + n + ")*" + L.Vw + n + "*1E-3)", v(w.N[id].we)));
+          shL.set(Nc + n, Fm('IF(NOT(' + HP(n) + '),"",N(' + cc + n + ")*" + L.Vc + n + "*1E-3)", v(w.N[id].ce)));
+          shL.set(Nt + n, Fm('IF(OR(AND(' + MR("sampW") + '=1,' + Nw + n + '=""),AND(' + MR("sampC") + '=1,' + Nc + n + '=""),NOT(' + HP(n) + ')),"",IF(' + MR("sampW") + "=1," + Nw + n + ",0)+IF(" + MR("sampC") + "=1," + Nc + n + ",0))", v(w.N[id].tot)));
+          shL.set(L.fc[id] + n, Fm('IF(OR(' + Nt + n + '="",N(' + L.Qk + n + ')<=0),"",' + nn + "*" + MR("F") + "*" + Nt + n + "*1E-6/" + L.Qk + n + "*100)", v(w.feCum[id])));
+          shL.set(L.j[id] + n, Fm('IF(' + L.fc[id] + n + '="","",' + L.fc[id] + n + "/100*" + MR("j") + ")", v(w.j[id])));
+        });
+        var fc = liq.map(function (p) { return L.fc[p.id] + n; });
+        shL.set(L.tc + n, fc.length ? Fm("IF(COUNT(" + fc.join(",") + ')=0,"",SUM(' + fc.join(",") + "))", v(w.totCum)) : null);
+      });
+      shL.finish(); shL.ws.views = [{ state: "frozen", xSplit: 2, ySplit: 1 }];
+    }
     function buildSamplesSheet() {
+      if (isEndSample(st)) { buildEndSampleSheet(); return; }
       /* one row per sample; every derived cell is a live formula on the inputs (t, Q measured, c) and Meta_notes */
       L.k = shL.col("Sample # k (taken)", "0", 9); L.ev = shL.col("Sample", "@", 16); L.clk = shL.col("Clock (SGT)", "@", 20);
       L.ep = shL.col("elapsed_s planned from t0 (s)", "0", 11); L.ea = shL.col("elapsed_s logged from t0 (s)", "0", 11); L.ts = shL.col("elapsed_s used (s)", "0", 11); L.th = shL.col("t (h)", "0.000", 9);
@@ -987,7 +1122,7 @@
   var API = { R: R, F: F, PRESETS: PRESETS, PRESET_ORDER: PRESET_ORDER, EREF: EREF, CUSTOM_HEX: CUSTOM_HEX, prodDisplay: prodDisplay, prodSym: prodSym, P: P, isCarbon: isCarbon,
     molarFlow: molarFlow, fe: fe, neFromFormula: neFromFormula, nE: nE, liquidSamples: liquidSamples, sampCfg: sampCfg, isSample: isSample, isUntouchedSwapPlan: isUntouchedSwapPlan, replan: replan, isOldStartUnlogged: isOldStartUnlogged, shiftStart: shiftStart, feLiquid: feLiquid, ruUnc: ruUnc, eCorr: eCorr, nernstSlope: nernstSlope, eRhe: eRhe, pnum: pnum, mstat: mstat,
     parseSGT: parseSGT, toInputSGT: toInputSGT, fmtISO: fmtISO, fmtClock: fmtClock, fmtDur: fmtDur,
-    defaults: defaults, migrate: migrate, isOldDefaultPlan: isOldDefaultPlan, regenSwaps: regenSwaps, autoSwapsDetail: autoSwapsDetail, hasLiqData: hasLiqData, OLD_DEFAULT_SWAPS: OLD_DEFAULT_SWAPS, buildSchedule: buildSchedule, autoSwaps: autoSwaps, reanchor: reanchor, cond: cond, eChain: eChain,
+    defaults: defaults, migrate: migrate, isOldDefaultPlan: isOldDefaultPlan, regenSwaps: regenSwaps, autoSwapsDetail: autoSwapsDetail, hasLiqData: hasLiqData, OLD_DEFAULT_SWAPS: OLD_DEFAULT_SWAPS, buildSchedule: buildSchedule, autoSwaps: autoSwaps, reanchor: reanchor, cond: cond, eChain: eChain, isEndSample: isEndSample, injEneg: injEneg, signedE: signedE, isUnlogged: isUnlogged, needsEndSampleUpgrade: needsEndSampleUpgrade, applyEndSampleDefaults: applyEndSampleDefaults,
     computeInjections: computeInjections, blockStats: blockStats, liquidWindows: liquidWindows, stabilityCheck: stabilityCheck, overlapW: overlapW, blockEdges: blockEdges, computeAll: computeAll,
     parseDTA: parseDTA, downsample: downsample, backupJSON: backupJSON, parseBackup: parseBackup, buildWorkbook: buildWorkbook, BACKUP: BACKUP };
   if (typeof module !== "undefined" && module.exports) module.exports = API; else root.StabCore = API;

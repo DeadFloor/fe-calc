@@ -169,15 +169,24 @@ Files: `manifest.webmanifest`, `sw.js`, `pwa.js`, `version.js`, `icons/`.
 - **Downloads:** on touch devices or in the installed app, exports use the Web Share API with files (Save to Files / Drive / email);
   otherwise a normal download is used.
 
-## Stability test page (v1.6.4) — `stability/`
+## Stability test page (v1.7.0) — `stability/`
 Phone-first page for a chronopotentiometry (CP) stability run: `stability/index.html` (+ `stability.css`, `stability.js`,
 `stability-core.js`). Linked from the main footer. Reuses `design-tokens.css`, `styles.css`, `version.js`, `pwa.js`
 (now accepts `data-sw` / `data-scope` on its script tag) and `vendor/exceljs.min.js`. All clock times are Singapore time (UTC+8).
 
-- **Schedule:** t_k = t_first + (k − 1)·interval (default 1287 s, editable; re-anchor to the actual time of injection #k);
-  block = floor((t_k − t0)/block length). Defaults (t0 Thu 26 Nov 2026 10:00, first injection 10:15, 4 h blocks, 24 h):
-  67 injections, blocks 1–11, 12–22, 23–33, 34–45, 46–56, 57–67, last Fri 09:50:42.
-- **v1.6.4 (12 h run):** "Run duration (h)" editable, 1–48 h, default 12 h: Mon 23 Nov 10:00 → 22:00 SGT, first injection 10:15,
+- **v1.7.0 (default plan):** 24 h CP, Mon 23 Nov 10:00 → Tue 24 Nov 10:00 SGT, first injection 10:15, injection interval 1697 s
+  → 51 injections, last Tue 09:49:10; 4 h blocks 1–8, 9–17, 18–25, 26–34, 35–42, 43–51. Injection #1 is excluded by default.
+  One liquid sample at the run end from both chambers (anolyte and catholyte). Initial volume V0 default 15 mL; no mid-run
+  withdrawals, so V = V0 and N = Σ c_end·V0. Liquid FE = n·F·N/Q_total over the whole run (Q_total = |I|·(t_end − t0) unless a
+  measured cumulative Q is entered). Interval liquid FE is not used. Optional minus sign on the potential at each injection
+  (type the magnitude; E = −|E_entered| when the sign is on, per-injection override; signed E feeds E_corr, E_RHE and the Excel
+  export as live formulas). Unlogged autosaves still on the Mon 23 Nov default start with a previous 12 h / hourly or 24 h
+  mid-run plan are moved to this plan; logged injections and liquid data keep their existing schedule and the v1.6 mid-run
+  mass balance (schema 7, liqPlan "interval").
+- **Schedule:** t_k = t_first + (k − 1)·interval (default 1697 s, editable; re-anchor to the actual time of injection #k);
+  block = floor((t_k − t0)/block length). The 1287 s / 24 h worked example (t0 Thu 26 Nov 2026 10:00, first injection 10:15,
+  4 h blocks) still has 67 injections, blocks 1–11, 12–22, 23–33, 34–45, 46–56, 57–67, last Fri 09:50:42.
+- **v1.6.4 (12 h run, kept for older records):** "Run duration (h)" editable, 1–48 h, default 12 h: Mon 23 Nov 10:00 → 22:00 SGT, first injection 10:15,
   1287 s → 33 injections (computed), last Mon 21:41:24; 4 h blocks 1–11, 12–22, 23–33. HSGC sampling every 1 h (default):
   11 mid-gap samples 11:08:37, 11:51:31, 12:55:52, 14:00:13, 15:04:34, 16:08:55, 16:51:49, 17:56:10, 19:00:31, 20:04:52, 21:09:13 +
   final 22:00 = 12 samples, 1 mL from each chamber, 18 → 7 mL before the final. Volume check per chamber: error if V ≤ 0
@@ -195,7 +204,7 @@ Phone-first page for a chronopotentiometry (CP) stability run: `stability/index.
   elapsed_s planned/logged/used and Q_cum measured/used. iR mode None / Post-correct (Ru) / Current interrupt (CI). All 24 gas and
   16 liquid products of the main calculator (up to C6) tracked; Ne computed from the formula (4C + H − 2O); blank = not measured
   (stays blank, totals sum entered products); phone view folds the uncommon ones under "Show all … products".
-- **Liquid mode (v1.6.0):** "Sample (electrolyte stays)" — default for new runs — or "Swap electrolyte" (v1.5.x behaviour; older
+- **Liquid mode (v1.6.0, mid-run sampling kept for older records):** "Sample (electrolyte stays)" or "Swap electrolyte" (v1.5.x behaviour; older
   records keep it). Sampling: a liquid sample (default 1 mL, per chamber) for headspace GC at each sample time; chambers sampled
   both (default) / catholyte (WE) only / anolyte (CE) only, each with its own V0 (default 18 mL) and v_s; optional "withdrawn volume
   replaced with fresh electrolyte". Per chamber V_k = V0 − (k − 1)·v_s (or V0 if replaced); N_k = c_k·V_k + Σ_{j<k} c_j·v_s (same
@@ -229,4 +238,4 @@ Phone-first page for a chronopotentiometry (CP) stability run: `stability/index.
   the .DTA trace is kept in IndexedDB only; backup/restore as .json.
 - **Export:** sheets `E_t`, `GC_injections`, `GC_block_avg`, `Liquid_windows` (one row per window), `Stability_summary`, `Schedule` (injections, swaps with nominal mark, injections either side and excluded injection), `Meta_notes`;
   flat, one header row with units, no merges, header frozen, live formulas with cached results.
-- **Tests:** `node test-stability.js` (incl. 12 h defaults, volume limits, 1–48 h bounds, re-plan with logged data, sampling mass balance: hand example, replacement on/off, dilution check, 6-sample case); `node make-sample-stability.js` writes `sample-stability-export.xlsx` (labelled example data).
+- **Tests:** `node test-stability.js` (incl. v1.7.0 24 h / 1697 s / end-sample mass balance, minus-sign on E, workbook formulas, migration of logged mid-run data, plus the v1.6 mid-run sampling regressions, volume limits, 1–48 h bounds, re-plan, hand example, replacement, dilution); `node make-sample-stability.js` writes `sample-stability-export.xlsx` (labelled example data).
