@@ -39,13 +39,14 @@ function d161() {
 /* v1.6.4 default plan (12 h / 1 h / 1287 s / V0 18 mL) for the mid-run sampling regression tests */
 function plan12() {
   var d = S.defaults(); d.runH = "12"; d.liqH = "1"; d.interval = "1287"; d.V0w = "18"; d.V0c = "18"; d.liqPlan = "interval";
+  d = S.shiftStart(d, "2026-11-23T10:00:00");
   d.final.planned = "2026-11-23T22:00:00";
   d.swaps = S.autoSwaps(d).map(function (x) { return { planned: x }; });
   return d;
 }
 function SW() { var d = on26(S.defaults()); d.liqMode = "swap"; d.exFirst = true; d.liqPlan = "interval"; return d; }
 var ND = S.defaults();
-ok(ND.liqMode === "sample" && ND.liqPlan === "end" && ND.exFirst === false && ND.schema === 7 && ND.sampCh === "both" && ND.V0w === "15" && ND.V0c === "15" && ND.interval === "1697" && ND.runH === "24" && ND.exInj1 === true && ND.Eneg === false && ND.swaps.length === 0 && ND.final.planned === "2026-11-24T10:00:00", "v1.7.0 defaults: 24 h, 1697 s, one end sample, V0 15 mL, #1 excluded, no minus sign");
+ok(ND.liqMode === "sample" && ND.liqPlan === "end" && ND.exFirst === false && ND.schema === 7 && ND.sampCh === "both" && ND.V0w === "15" && ND.V0c === "15" && ND.interval === "1697" && ND.runH === "24" && ND.exInj1 === true && ND.Eneg === false && ND.swaps.length === 0 && ND.runStart === "2026-12-03T18:30:00" && ND.firstInj === "2026-12-03T18:45:00" && ND.final.planned === "2026-12-04T18:30:00", "v1.7.1 defaults: Thu 3 Dec 18:30 → Fri 18:30, first inj 18:45, 24 h, 1697 s, one end sample, V0 15 mL");
 
 /* --- 1. default schedule: 1287 s from 10:15 SGT, 4 h blocks, 2 h liquid sampling over 24 h --- */
 var st = SW(), sch = S.buildSchedule(st);
@@ -341,14 +342,14 @@ var qOnly = d161(); qOnly.liq[1] = { Qcum: "700" }; var RQ = S.replan(qOnly, 12,
 /* export with a skipped sample: row left out, Meta lists it */
 var Mx = S.computeAll(RP.st), wbOk = true; try { S.buildWorkbook(require("./vendor/exceljs.min.js"), Mx, { version: "t" }); } catch (e) { wbOk = false; } ok(wbOk, "workbook builds with a skipped sample");
 
-/* --- 11. v1.7.0: 24 h, 1697 s injections, one end liquid sample, optional minus on E --- */
+/* --- 11. v1.7.1: Thu 3 Dec 18:30 start, 24 h, 1697 s injections, one end liquid sample, optional minus on E --- */
 var T7 = S.defaults(), S7 = S.buildSchedule(T7), n51 = Math.floor((24 * 3600 - 900) / 1697) + 1;
 ok(S7.ok && S7.injections.length === n51 && n51 === 51, "24 h / 1697 s: 51 injections (got " + S7.injections.length + ")");
-ok(S.fmtClock(S7.injections[0].ms) === "Mon 23 Nov 10:15:00" && S.fmtClock(S7.injections[50].ms) === "Tue 24 Nov 09:49:10" && S.fmtClock(S7.tEnd) === "Tue 24 Nov 10:00:00", "first 10:15 Mon, last Tue 09:49:10, run ends Tue 10:00 (got last " + S.fmtClock(S7.injections[50].ms) + ")");
+ok(S.fmtClock(S7.injections[0].ms) === "Thu 3 Dec 18:45:00" && S.fmtClock(S7.injections[50].ms) === "Fri 4 Dec 18:19:10" && S.fmtClock(S7.tEnd) === "Fri 4 Dec 18:30:00", "first 18:45 Thu, last Fri 18:19:10, run ends Fri 18:30 (got last " + S.fmtClock(S7.injections[50].ms) + ")");
 ok(near(S7.injections[0].el, 900) && near(S7.injections[1].el, 900 + 1697) && near(S7.injections[50].el, 900 + 50 * 1697), "elapsed t_k = 900 + (k−1)·1697 s");
 var r7 = []; for (var b7 = 0; b7 < S7.nBlocks; b7++) { var a7 = S7.injections.filter(function (j) { return j.block === b7; }); r7.push(a7[0].k + "-" + a7[a7.length - 1].k); }
 ok(S7.nBlocks === 6 && r7.length === 6, "6 blocks of 4 h over 24 h: " + r7.join(" "));
-ok(S7.events.length === 1 && S7.events[0].label === "End liquid sample" && S.fmtClock(S7.events[0].ms) === "Tue 24 Nov 10:00:00" && T7.swaps.length === 0, "one end liquid sample at Tue 10:00, no mid-run samples");
+ok(S7.events.length === 1 && S7.events[0].label === "End liquid sample" && S.fmtClock(S7.events[0].ms) === "Fri 4 Dec 18:30:00" && T7.swaps.length === 0, "one end liquid sample at Fri 18:30, no mid-run samples");
 ok(S7.defaultEx[1] === "the run start" && !S7.defaultEx[2], "injection #1 excluded by default, later injections not");
 ok(S7.errors.length === 0 && S7.warnings.length === 0, "end-sample 15 mL plan has no volume warnings: " + S7.warnings.join("; "));
 /* mass balance: N = Σ c_end·V0, FE = n·F·N/Q_total, no rem, no interval FE */
@@ -377,6 +378,11 @@ var oldU = plan12(); oldU.I_mA = "40"; ok(S.needsEndSampleUpgrade(oldU), "unlogg
 var up = S.applyEndSampleDefaults(oldU);
 ok(up.runH === "24" && up.interval === "1697" && up.liqPlan === "end" && up.V0w === "15" && up.swaps.length === 0 && up.final.planned === "2026-11-24T10:00:00" && up.I_mA === "40", "upgrade: 24 h, 1697 s, V0 15 mL, end sample, inputs kept");
 var logged = plan12(); logged.inj[1] = { E: "-1.8", ppm: { H2: "1000" } }; ok(!S.needsEndSampleUpgrade(logged), "logged injection → plan not auto-upgraded");
+var nov23u = S.defaults(); nov23u.runStart = "2026-11-23T10:00:00"; nov23u.firstInj = "2026-11-23T10:15:00"; nov23u.final.planned = "2026-11-24T10:00:00";
+ok(S.isOldStartUnlogged(nov23u), "unlogged v1.7.0 plan still on Mon 23 Nov 10:00 is movable");
+var moved = S.shiftStart(nov23u, S.defaults().runStart);
+ok(moved.runStart === "2026-12-03T18:30:00" && moved.firstInj === "2026-12-03T18:45:00" && moved.final.planned === "2026-12-04T18:30:00" && moved.interval === "1697" && moved.liqPlan === "end", "unlogged Mon 23 Nov plan moves to Thu 3 Dec 18:30, first inj 18:45, end Fri 18:30");
+ok(!S.isOldStartUnlogged(logged) && logged.runStart === "2026-11-23T10:00:00", "logged run on Mon 23 Nov keeps its start");
 var oldSamp = on26(S.defaults()); oldSamp.I_mA = "50"; oldSamp.liqIds = ["EtOH"]; oldSamp.liq[0] = { c: { EtOH: { we: "1000", ce: "100" } } };
 var migS = S.migrate(JSON.parse(JSON.stringify(oldSamp))), MS = S.computeAll(migS);
 ok(migS.liqPlan === "interval" && MS.wins.length === 12 && near(MS.wins[0].N.EtOH.tot, 19.8, 1e-9), "migrated mid-run sample data keeps interval mass balance and does not crash");
@@ -415,4 +421,4 @@ console.table(sampleTable);
 console.table(table);
 console.log(JSON.stringify({ injections: sch.injections.length, last: S.fmtClock(sch.injections[66].ms), blocks: ranges, excludedByDefault: Object.keys(sch.defaultEx).map(Number), excludedPerBlock: sch.exPerBlock, windows: sch.windows.length, block1_FE_H2: +B0.fe.H2.m.toFixed(4) + " ± " + B0.fe.H2.sd.toFixed(4) + " %", drift_mV: K.driftMV, flagged: K.flagged.map(function (b) { return b + 1; }), pass: !fails.length }, null, 2));
 if (fails.length) { console.error("FAIL:\n - " + fails.join("\n - ")); process.exit(1); }
-console.log("PASS stability (v1.7.0 end sample + signed E + 24 h / 1697 s + mid-run sampling regression + swaps + migration + DTA)");
+console.log("PASS stability (v1.7.1 new default start + end sample + signed E + 24 h / 1697 s + mid-run sampling regression + swaps + migration + DTA)");

@@ -1,4 +1,4 @@
-/* Stability test UI (v1.7.0: 24 h, 1697 s injections, one end liquid sample, optional minus on E). Vanilla JS, offline. State autosaves to localStorage; "Save run" adds a new record
+/* Stability test UI (v1.7.1: default start Thu 3 Dec 2026 18:30 SGT). Vanilla JS, offline. State autosaves to localStorage; "Save run" adds a new record
    to IndexedDB (localStorage fallback); the loaded .DTA trace is kept in IndexedDB only (too large for every record). */
 (function (root) {
   "use strict";
@@ -46,19 +46,21 @@
       if (s && (s.swaps || s.schema || s.runStart)) {
         if (C.isUntouchedSwapPlan(s)) { /* pre-1.6 autosave with only the plan (no swap annotations, no liquid data) → sampling; then v1.7 end-sample if still unlogged */
           var m = C.migrate(s); if (C.isOldDefaultPlan(s)) m.liqH = d.liqH; m.liqMode = "sample"; m.exFirst = false;
-          var r = C.regenSwaps(m); if (r) { m.swaps = r.swaps; m.liq = r.liq; } upgraded = true; return upgrade170(moveStart(m, s), s);
+          var r = C.regenSwaps(m); if (r) { m.swaps = r.swaps; m.liq = r.liq; } upgraded = true; return moveStart(upgrade170(m, s), s);
         }
-        return upgrade170(moveStart(C.migrate(s), s), s);
+        return moveStart(upgrade170(C.migrate(s), s), s);
       }
     } catch (e) {}
     return d;
   }
-  /* v1.6.1: autosave still on the old Thu 26 Nov default with nothing logged → new default start (Mon 23 Nov 10:00 SGT) */
+  /* Unlogged autosave still on a previous default start (Thu 26 Nov 10:00 or Mon 23 Nov 10:00) → current default (Thu 3 Dec 18:30 SGT). Logged data keeps its dates. */
   function moveStart(m, raw) {
     if (!C.isOldStartUnlogged(raw)) return m;
-    var d = C.defaults(), o = C.shiftStart(m, d.runStart); if ((raw.schema || 1) < 4) o.exInj1 = true; upgraded = "start"; return o;
+    var d = C.defaults(), o = C.shiftStart(m, d.runStart); if ((raw.schema || 1) < 4) o.exInj1 = true;
+    upgraded = upgraded === "v170" ? "v170start" : "start";
+    return o;
   }
-  /* v1.7.0: an unlogged sampling plan still on the Mon 23 Nov default start is moved to 24 h / 1697 s / one end sample / V0 15 mL.
+  /* v1.7.0: an unlogged sampling plan still on a previous default start with a mid-run or 12 h plan becomes 24 h / 1697 s / one end sample / V0 15 mL.
      Logged injections, E, ppm, sample times, concentrations and Q keep their existing plan (including mid-run mass balance). */
   var replanMsg = "";
   function upgrade170(m, raw) {
@@ -71,7 +73,7 @@
     /* keep cell/potential/product fields already copied by migrate + assign */
     ["I_mA", "area", "flow", "gasRef", "T", "P", "pH", "eref", "E0", "slopeMode", "irMode", "Ru", "fComp", "runName", "notes", "gasIds", "liqIds", "exInj1", "sampCh"].forEach(function (k) { if (m[k] != null) o[k] = m[k]; });
     upgraded = "v170";
-    replanMsg = "Plan updated to a 24 h run (ends Tue 10:00 SGT) with 1697 s GC injections and one liquid sample at the end. Initial volume 15 mL per chamber. Nothing had been logged.";
+    replanMsg = "Plan updated to a 24 h run with 1697 s GC injections and one liquid sample at the end. Initial volume 15 mL per chamber. Nothing had been logged.";
     return o;
   }
   var lastStart = null;
@@ -576,7 +578,10 @@
     bind(); M = C.computeAll(S, DTA); sel = currentInj(); renderAll();
     setInterval(tick, 1000);
     if (replanMsg) { var mb = document.createElement("div"); mb.className = "st-alert st-alert--soft st-replan"; mb.setAttribute("role", "status"); mb.textContent = replanMsg; $("st-msgs").parentNode.insertBefore(mb, $("st-msgs")); }
-    if (upgraded) { persist(); setTimeout(function () { toast(upgraded === "v170" ? (replanMsg || "Plan updated to 24 h, 1697 s injections and one end liquid sample.") : upgraded === "start" ? "Run moved to the new default start " + C.fmtClock(C.parseSGT(S.runStart)) + " SGT (nothing was logged)." : "Updated to 1 mL HSGC sampling every " + S.liqH + " h: " + (S.swaps.length + 1) + " samples, no electrolyte swaps."); }, 300); }
+    if (upgraded) { persist(); setTimeout(function () {
+      var startMsg = "Run moved to the new default start " + C.fmtClock(C.parseSGT(S.runStart)) + " SGT (nothing was logged).";
+      toast(upgraded === "v170start" ? (replanMsg ? replanMsg + " " + startMsg : startMsg) : upgraded === "v170" ? (replanMsg || "Plan updated to 24 h, 1697 s injections and one end liquid sample.") : upgraded === "start" ? startMsg : "Updated to 1 mL HSGC sampling every " + S.liqH + " h: " + (S.swaps.length + 1) + " samples, no electrolyte swaps.");
+    }, 300); }
     openStores().then(function () { if (blobs) return blobs.get("dta").then(function (d) { if (d && d.n) setDTA(d); }); }).catch(function () {});
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     root.StabUI = { state: function () { return S; }, model: function () { return M; }, exportXlsx: exportXlsx, setDTA: setDTA, saveRun: saveRun, runs: function () { return store.all(); }, select: function (k) { sel = k; renderInjSelect(); renderInjEditor(); compute(); }, renderAll: renderAll, load: function (st) { S = st; persist(); renderAll(); } };

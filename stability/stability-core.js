@@ -161,10 +161,10 @@
       schema: 7, runName: "", notes: "",
       I_mA: "", area: "1", flow: "20", gasRef: "std", T: "298.15", P: "101325",
       pH: "", eref: "agcl_sat", E0: "0.197", slopeMode: "0591", irMode: "ci", Ru: "", fComp: "0",
-      runStart: "2026-11-23T10:00:00", firstInj: "2026-11-23T10:15:00", interval: "1697", blockH: "4", runH: "24", liqH: "1", exFirst: false, exInj1: true, vMin: "5",
+      runStart: "2026-12-03T18:30:00", firstInj: "2026-12-03T18:45:00", interval: "1697", blockH: "4", runH: "24", liqH: "1", exFirst: false, exInj1: true, vMin: "5",
       liqMode: "sample", liqPlan: "end", sampCh: "both", V0w: "15", V0c: "15", vsW: "1", vsC: "1", sampRep: false, Eneg: false,
       swaps: [],
-      final: { planned: "2026-11-24T10:00:00", actual: "", salt: false, note: "" },
+      final: { planned: "2026-12-04T18:30:00", actual: "", salt: false, note: "" },
       gasIds: DEFAULT_GAS.slice(), liqIds: DEFAULT_LIQ.slice(),
       inj: {}, liq: {}, h2Thresh: "5", guardS: "300"
     };
@@ -213,11 +213,17 @@
       !Object.keys(st.liq || {}).some(function (k) { return hasLiqData(st.liq[k]); });
   }
 
-  /* v1.6.1: an autosave still on the old Thu 26 Nov default start with nothing logged (no logged sample/swap times,
-     no liquid data, no GC data) is moved to the new default start; anything logged keeps its dates. */
-  var OLD_DEFAULT_START = "2026-11-26T10:00:00", OLD_DEFAULT_FIRST = "2026-11-26T10:15:00";
+  /* Previous default starts (nothing logged) are moved to the current default start; anything logged keeps its dates. */
+  var PREV_DEFAULT_STARTS = [
+    ["2026-11-26T10:00:00", "2026-11-26T10:15:00"],
+    ["2026-11-23T10:00:00", "2026-11-23T10:15:00"]
+  ];
+  var OLD_DEFAULT_START = PREV_DEFAULT_STARTS[0][0], OLD_DEFAULT_FIRST = PREV_DEFAULT_STARTS[0][1];
+  function isPrevDefaultStart(st) {
+    return !!st && PREV_DEFAULT_STARTS.some(function (p) { return st.runStart === p[0] && st.firstInj === p[1]; });
+  }
   function isOldStartUnlogged(st) {
-    if (!st || st.runStart !== OLD_DEFAULT_START || st.firstInj !== OLD_DEFAULT_FIRST) return false;
+    if (!isPrevDefaultStart(st)) return false;
     if ((st.swaps || []).some(function (x) { return x && String(x.actual || "").trim(); }) || (st.final && String(st.final.actual || "").trim())) return false;
     if (Object.keys(st.liq || {}).some(function (k) { return hasLiqData(st.liq[k]); })) return false;
     return !Object.keys(st.inj || {}).some(function (k) { var r = st.inj[k] || {}; return String(r.E || "").trim() || Object.keys(r.ppm || {}).some(function (id) { return String(r.ppm[id] || "").trim(); }); });
@@ -240,9 +246,9 @@
     if (Object.keys(st.liq || {}).some(function (k) { return hasLiqData(st.liq[k]); })) return false;
     return !Object.keys(st.inj || {}).some(function (k) { var r = st.inj[k] || {}; return String(r.E || "").trim() || Object.keys(r.ppm || {}).some(function (id) { return String(r.ppm[id] || "").trim(); }); });
   }
-  /* Unlogged sampling run still on the v1.6 default start with an older 12 h / hourly or 24 h mid-run plan → safe to move to v1.7.0 (24 h, 1697 s, one end sample, V0 15 mL). */
+  /* Unlogged sampling run still on a previous default start with an older 12 h / hourly or 24 h mid-run plan → 24 h, 1697 s, one end sample, V0 15 mL. */
   function needsEndSampleUpgrade(st) {
-    if (!isSample(st) || !isUnlogged(st) || st.runStart !== "2026-11-23T10:00:00") return false;
+    if (!isSample(st) || !isUnlogged(st) || !isPrevDefaultStart(st)) return false;
     if (st.liqPlan === "end" && String(st.interval) === "1697" && String(st.runH) === "24") return false;
     return true;
   }

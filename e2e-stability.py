@@ -4,9 +4,15 @@ import asyncio, os, re, sys, json
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8788/stability/"
-SHOTS = sys.argv[2] if len(sys.argv) > 2 else "/workspace/fe-calc-shots/v1.7.0/"
+SHOTS = sys.argv[2] if len(sys.argv) > 2 else "/workspace/fe-calc-shots/v1.7.1/"
 os.makedirs(SHOTS, exist_ok=True)
 results = []
+
+def dt_val(v):
+    """Chrome datetime-local input.value drops trailing :00 seconds."""
+    if v and v.count(":") == 1:
+        return v + ":00"
+    return v or ""
 
 def check(c, m):
     results.append((bool(c), m))
@@ -64,7 +70,7 @@ async def run_size(browser, w, h, take_shots):
     await page.goto(BASE, wait_until="networkidle")
     await page.wait_for_selector("#app-version, .app-header__title")
     ver = await page.evaluate("document.getElementById('app-version') && document.getElementById('app-version').textContent")
-    check(ver and "1.7.0" in ver, f"{name}: version shows 1.7.0 (got {ver!r})")
+    check(ver and "1.7.1" in ver, f"{name}: version shows 1.7.1 (got {ver!r})")
     title = await page.inner_text(".app-header__title")
     check("24" in title or "Stability" in title, f"{name}: title mentions stability/24 h ({title!r})")
     body = await page.inner_text("body")
@@ -72,6 +78,8 @@ async def run_size(browser, w, h, take_shots):
     check("15" in (await page.input_value('input[data-s="V0w"]')), f"{name}: default V0 is 15 mL")
     check((await page.input_value('input[data-s="interval"]')) == "1697", f"{name}: default interval 1697 s")
     check((await page.input_value('input[data-s="runH"]')) == "24", f"{name}: default run 24 h")
+    check(dt_val(await page.input_value('#card-start input[data-s="runStart"]')) == "2026-12-03T18:30:00", f"{name}: default start Thu 3 Dec 18:30")
+    check(dt_val(await page.input_value('#card-timing input[data-s="firstInj"]')) == "2026-12-03T18:45:00", f"{name}: first injection 18:45")
 
     # schedule
     sched_sum = page.locator("text=Full injection schedule")
@@ -81,7 +89,7 @@ async def run_size(browser, w, h, take_shots):
     check("51" in (await page.inner_text("#st-blocks")) or sched.count("\n") >= 50, f"{name}: schedule present")
     blocks = await page.inner_text("#st-blocks")
     check("51 injections" in blocks, f"{name}: 51 injections in block summary ({blocks[:160]!r})")
-    check("09:49" in blocks or "09:49:10" in body or "09:49:10" in blocks, f"{name}: last injection Tue 09:49:10 ({blocks[:200]!r})")
+    check("18:19" in blocks or "18:19:10" in body or "18:19:10" in blocks, f"{name}: last injection Fri 18:19:10 ({blocks[:200]!r})")
     check("End liquid sample" in body or "one liquid sample" in body.lower() or "1 liquid sample at the run end" in blocks.lower() or "1 liquid sample" in blocks, f"{name}: single end liquid sample mentioned")
 
     # sign toggle
@@ -144,8 +152,33 @@ async def run_size(browser, w, h, take_shots):
     check((await page.input_value('input[data-s="interval"]')) == "1697", f"{name}: unlogged plan upgrades interval to 1697 s")
     check((await page.input_value('input[data-s="V0w"]')) == "15", f"{name}: unlogged plan upgrades V0 to 15 mL")
     check((await page.input_value('input[data-s="I_mA"]')) == "42", f"{name}: upgraded plan keeps |I|")
+    check(dt_val(await page.input_value('#card-start input[data-s="runStart"]')) == "2026-12-03T18:30:00", f"{name}: unlogged Mon 23 Nov plan moves to Thu 3 Dec 18:30")
+    check(dt_val(await page.input_value('#card-timing input[data-s="firstInj"]')) == "2026-12-03T18:45:00", f"{name}: moved first injection is 18:45")
     blocks2 = await page.inner_text("#st-blocks")
     check("51 injections" in blocks2, f"{name}: upgraded plan has 51 injections")
+    check("18:19" in blocks2, f"{name}: upgraded last injection Fri 18:19")
+
+    # logged run on the previous Mon 23 Nov default keeps its dates and data
+    logged = {
+        "schema": 7, "liqMode": "sample", "liqPlan": "end", "runH": "24", "interval": "1697",
+        "runStart": "2026-11-23T10:00:00", "firstInj": "2026-11-23T10:15:00",
+        "V0w": "15", "V0c": "15", "sampCh": "both", "swaps": [],
+        "final": {"planned": "2026-11-24T10:00:00"}, "I_mA": "42",
+        "inj": {"2": {"E": "1.8", "Eneg": True, "ppm": {"H2": "1000"}}}, "liq": {}
+    }
+    await page.evaluate("""(s) => { localStorage.setItem('fecalc.stability.current.v1', JSON.stringify(s)); }""", logged)
+    await page.reload(wait_until="networkidle")
+    await page.wait_for_timeout(400)
+    check(dt_val(await page.input_value('#card-start input[data-s="runStart"]')) == "2026-11-23T10:00:00", f"{name}: logged Mon 23 Nov run keeps its start")
+    check(dt_val(await page.input_value('#card-timing input[data-s="firstInj"]')) == "2026-11-23T10:15:00", f"{name}: logged run keeps first injection 10:15")
+    check((await page.input_value('input[data-s="I_mA"]')) == "42", f"{name}: logged run keeps |I|")
+    blocks3 = await page.inner_text("#st-blocks")
+    check("51 injections" in blocks3, f"{name}: logged run still has 51 injections")
+    check("09:49" in blocks3, f"{name}: logged run last injection stays Tue 09:49")
+    await page.evaluate("() => StabUI.select(2)")
+    await page.wait_for_timeout(150)
+    e2 = await page.input_value('#st-inj-editor input[data-inj="E"]')
+    check(e2 == "1.8", f"{name}: logged injection #2 potential is kept (got {e2!r})")
 
     await ctx.close()
 
@@ -162,7 +195,7 @@ async def main():
         for m in fails:
             print(" -", m)
         sys.exit(1)
-    print("PASS e2e stability v1.7.0")
+    print("PASS e2e stability v1.7.1")
 
 if __name__ == "__main__":
     asyncio.run(main())
