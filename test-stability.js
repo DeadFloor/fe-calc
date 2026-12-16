@@ -46,11 +46,11 @@ function plan12() {
 }
 function SW() { var d = on26(S.defaults()); d.liqMode = "swap"; d.exFirst = true; d.liqPlan = "interval"; return d; }
 var ND = S.defaults();
-ok(ND.liqMode === "sample" && ND.liqPlan === "end" && ND.exFirst === false && ND.schema === 7 && ND.sampCh === "both" && ND.V0w === "15" && ND.V0c === "15" && ND.interval === "1697" && ND.runH === "24" && ND.exInj1 === true && ND.Eneg === false && ND.swaps.length === 0 && ND.runStart === "2026-12-03T18:30:00" && ND.firstInj === "2026-12-03T18:45:00" && ND.final.planned === "2026-12-04T18:30:00", "v1.7.1 defaults: Thu 3 Dec 18:30 → Fri 18:30, first inj 18:45, 24 h, 1697 s, one end sample, V0 15 mL");
+ok(ND.liqMode === "sample" && ND.liqPlan === "end" && ND.exFirst === false && ND.schema === 8 && ND.sampCh === "both" && ND.V0w === "15" && ND.V0c === "15" && ND.interval === "1697" && ND.runH === "24" && ND.exInj1 === true && ND.Eneg === false && ND.swaps.length === 0 && ND.runStart === "2026-12-03T18:30:00" && ND.firstInj === "2026-12-03T18:45:00" && ND.final.planned === "2026-12-04T18:30:00", "v1.7.1 defaults: Thu 3 Dec 18:30 → Fri 18:30, first inj 18:45, 24 h, 1697 s, one end sample, V0 15 mL");
 
 /* --- 1. default schedule: 1287 s from 10:15 SGT, 4 h blocks, 2 h liquid sampling over 24 h --- */
 var st = SW(), sch = S.buildSchedule(st);
-ok(sch.ok && st.interval === "1287" && st.liqH === "2" && st.exFirst === true && st.schema === 7, "swap-mode worked example: 1287 s, 2 h liquid sampling, exclusion on, schema 7");
+ok(sch.ok && st.interval === "1287" && st.liqH === "2" && st.exFirst === true && st.schema === 8, "swap-mode worked example: 1287 s, 2 h liquid sampling, exclusion on, schema 7→8");
 ok(sch.injections.length === 67, "67 injections (got " + sch.injections.length + ")");
 ok(S.fmtClock(sch.injections[66].ms) === "Fri 27 Nov 09:50:42", "last injection Fri 09:50:42 (got " + S.fmtClock(sch.injections[66].ms) + ")");
 ok(near(sch.injections[0].el, 900) && near(sch.injections[1].el, 2187) && near(sch.injections[66].el, 85842), "elapsed t_k = 900 + (k−1)·1287 s");
@@ -112,7 +112,7 @@ var old = { schema: 1, I_mA: "50", runStart: "2026-11-26T10:00:00", firstInj: "2
   gasIds: ["H2", "CO"], liqIds: ["EtOH"], inj: { 1: { E: "-1.85", ppm: { H2: "3000" } } }, liq: {}, h2Thresh: "5", guardS: "300" };
 ok(S.isOldDefaultPlan(old), "untouched v1.5.0 plan detected");
 var mo = S.migrate(old), mso = S.buildSchedule(mo);
-ok(mo.schema === 7 && mo.liqMode === "swap" && mo.exFirst === true && mo.liqH === "6" && mo.swaps.length === 3 && mso.ok && mso.windows.length === 4 && JSON.stringify(Object.keys(mso.defaultEx).map(Number)) === "[18,34,51]", "migrated v1.5.0 record keeps its 3 swaps / 4 windows / exclusions 18, 34, 51");
+ok(mo.schema === 8 && mo.liqMode === "swap" && mo.exFirst === true && mo.liqH === "6" && mo.swaps.length === 3 && mso.ok && mso.windows.length === 4 && JSON.stringify(Object.keys(mso.defaultEx).map(Number)) === "[18,34,51]", "migrated v1.5.0 record keeps its 3 swaps / 4 windows / exclusions 18, 34, 51");
 var old2 = JSON.parse(JSON.stringify(old)); old2.swaps[0].actual = "2026-11-26T16:09:20"; old2.swaps[1].salt = true; old2.liq = { 0: { Vw: "15", Vc: "15", c: { EtOH: { we: "7000" } } } }; delete old2.liqH;
 var mo2 = S.migrate(old2), M2 = S.computeAll(mo2);
 ok(!S.isOldDefaultPlan(old2) && mo2.liqMode === "swap" && !S.isUntouchedSwapPlan(old2) && S.isUntouchedSwapPlan(old) && mo2.liqH === "6" && mo2.swaps[0].actual === "2026-11-26T16:09:20" && mo2.swaps[1].salt && M2.wins.length === 4 && isFinite(M2.wins[0].fe.EtOH), "edited v1.5.0 record loads unchanged (logged swap, salt tick, liquid FE)");
@@ -290,10 +290,10 @@ Object.keys(S.PRESETS).forEach(function (id) {
 });
 ok(S.neFromFormula("H2") === 2 && S.neFromFormula("CO") === 2 && S.neFromFormula("CH2O2") === 2 && S.neFromFormula("C2H4") === 12 && S.neFromFormula("C6H14") === 38, "Ne spot checks: H2 2, CO 2, HCOOH 2, C2H4 12, C6H14 38");
 var DD = S.defaults();
-ok(["H2", "CO", "CH4", "C2H4", "C2H6", "C3H6", "C3H8", "1C4H8", "nC4H10", "1C5H10", "nC5H12", "1C6H12", "C6H14", "iC4H10"].every(function (id) { return DD.gasIds.indexOf(id) > -1; }) && DD.gasIds.length === 24, "all 24 gas products up to C6 tracked by default");
+ok(["H2", "CO", "CH4", "C2H4", "C2H6", "C3H6", "C3H8", "1C4H8", "nC4H10", "1C5H10", "nC5H12", "1C6H12", "C6H14", "iC4H10"].every(function (id) { return DD.gasIds.indexOf(id) > -1; }) && DD.gasIds.length === 27, "all 27 gas products up to C6 tracked by default");
 ok(["HCOO", "MeOH", "AcO", "MeCHO", "EtOH", "EtCHO", "Me2CO", "AllylOH", "nPrOH", "BuCHO", "1BuOH", "PeOH", "1HexOH"].every(function (id) { return DD.liqIds.indexOf(id) > -1; }) && DD.liqIds.length === 16, "all 16 liquid products tracked by default");
 ok(Object.keys(S.PRESETS).every(function (id) { var m = S.PRESETS[id].formula.match(/C(\d*)/); return !m || +(m[1] || 1) <= 6; }), "nothing above C6");
-var mig = S.migrate({ schema: 4, gasIds: ["C2H4", "C2H6"], liqIds: ["EtOH"], swaps: [], inj: {}, liq: {} }); ok(mig.gasIds.length === 24 && mig.liqIds.length === 16, "older records (e.g. only ethane + ethylene) now show every product");
+var mig = S.migrate({ schema: 4, gasIds: ["C2H4", "C2H6"], liqIds: ["EtOH"], swaps: [], inj: {}, liq: {} }); ok(mig.gasIds.length === 27 && mig.liqIds.length === 16, "older records (e.g. only ethane + ethylene) now show every product");
 /* iR modes */
 var ir = S.defaults(); ir.I_mA = "50"; ir.pH = "7"; ir.Ru = "4"; ir.fComp = "0"; ir.inj[2] = { E: "-1.85", ppm: { H2: "3000" } };
 ir.irMode = "ci"; var Rci = S.computeAll(ir).res[1]; ir.irMode = "none"; var Rno = S.computeAll(ir).res[1]; ir.irMode = "manual"; var Rma = S.computeAll(ir).res[1];

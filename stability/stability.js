@@ -43,6 +43,7 @@
     var d = C.defaults();
     try {
       var s = JSON.parse(localStorage.getItem(CUR));
+      ucRegister(s); /* v1.8.0: register saved user compounds before migrate drops unknown ids */
       if (s && (s.swaps || s.schema || s.runStart)) {
         if (C.isUntouchedSwapPlan(s)) { /* pre-1.6 autosave with only the plan (no swap annotations, no liquid data) → sampling; then v1.7 end-sample if still unlogged */
           var m = C.migrate(s); if (C.isOldDefaultPlan(s)) m.liqH = d.liqH; m.liqMode = "sample"; m.exFirst = false;
@@ -85,7 +86,7 @@
   function compute() {
     M = C.computeAll(S, DTA);
     renderMsgs(); renderCond(); renderBlocksTable(); renderScheduleList(); renderSwapInfo(); renderInjList(); renderInjOut();
-    renderBlockCards(); renderWindowsOut(); renderCheck(); renderCharts(); tick();
+    renderBlockCards(); renderWindowsOut(); renderCheck(); renderCharts(); renderClassSummary(); renderASF(); tick();
   }
   function renderMsgs() {
     var h = "";
@@ -185,6 +186,242 @@
     });
   }
 
+
+  /* ---------- v1.8.0 user compounds (shared store with the main calculator) ---------- */
+  var UC = root.FEUserCompounds || null, ucEditId = null;
+  function ucRegister(st) {
+    var map = {};
+    Object.keys((st && st.userDefs) || {}).forEach(function (id) { map[id] = st.userDefs[id]; });
+    if (UC) UC.all().forEach(function (c) { map[c.id] = UC.toProduct(c); map[c.id].deleted = !!c.deleted; });
+    C.setUserProducts(map);
+    return map;
+  }
+  /* Live (not deleted) compounds appear in the tracked lists unless unticked in this run (S.userOff). */
+  function ucSync(st) {
+    if (!UC) return;
+    var map = ucRegister(st);
+    if (!Array.isArray(st.userOff)) st.userOff = [];
+    st.userDefs = st.userDefs || {};
+    UC.list().forEach(function (c) {
+      st.userDefs[c.id] = UC.toProduct(c);
+      if (st.userOff.indexOf(c.id) > -1) return;
+      var key = c.phase === "liquid" ? "liqIds" : "gasIds", other = key === "gasIds" ? "liqIds" : "gasIds";
+      st[other] = st[other].filter(function (id) { return id !== c.id; }); /* phase edited */
+      if (st[key].indexOf(c.id) < 0) st[key].push(c.id);
+    });
+    UC.all().forEach(function (c) {
+      if (!c.deleted) return;
+      st.gasIds = st.gasIds.filter(function (id) { return id !== c.id; });
+      st.liqIds = st.liqIds.filter(function (id) { return id !== c.id; });
+    });
+    Object.keys(map).forEach(function (id) { if (!st.userDefs[id]) st.userDefs[id] = map[id]; });
+  }
+  function ucPhaseLabel(ph) { return ph === "liquid" ? "Liquid (HPLC / HSGC)" : "Online GC (gas)"; }
+  function renderUserCompounds() {
+    var box = $("uc-list"); if (!box || !UC) return;
+    var defs = UC.list();
+    box.innerHTML = defs.length ? '<p class="uc-list__h">Saved compounds (' + defs.length + ")</p>" + defs.map(function (c) {
+      var np = UC.toProduct(c);
+      return '<div class="uc-item"><span class="uc-item__name">' + esc(pn(np)) + '<small>n = ' + c.n + " · " + ucPhaseLabel(c.phase) + "</small></span>" +
+        '<button type="button" class="btn btn--ghost uc-btn" data-uc-edit="' + esc(c.id) + '" aria-label="Edit ' + esc(c.name) + '">Edit</button>' +
+        '<button type="button" class="btn btn--ghost uc-btn uc-btn--del" data-uc-del="' + esc(c.id) + '" aria-label="Delete ' + esc(c.name) + '">Delete</button></div>';
+    }).join("") : '<p class="gc-hint">No saved compounds yet.</p>';
+  }
+  function ucShowErrors(errs) {
+    ["name", "n", "formula", "cls", "cnum"].forEach(function (f) {
+      var e = $("uc-err-" + f); if (e) { e.textContent = errs && errs[f] ? errs[f] : ""; e.hidden = !(errs && errs[f]); }
+    });
+  }
+  function ucFill(c) {
+    ucEditId = c ? c.id : null;
+    $("uc-name").value = c ? c.name : ""; $("uc-n").value = c ? String(c.n) : ""; $("uc-formula").value = c ? (c.formula || "") : "";
+    var ph = c && c.phase === "liquid" ? "liquid" : "gas";
+    document.querySelectorAll('input[name="uc-phase"]').forEach(function (x) { x.checked = x.value === ph; });
+    var cl = c && UC.validClass(c.cls) ? c.cls : (ph === "liquid" ? "oxygenate" : "hydrocarbon");
+    document.querySelectorAll('input[name="uc-cls"]').forEach(function (x) { x.checked = x.value === cl; });
+    $("uc-cnum").value = c && c.cnum != null ? String(c.cnum) : "";
+    $("uc-form-title").textContent = c ? "Edit compound" : "Add compound";
+    $("uc-save").textContent = c ? "Save changes" : "Save compound";
+    $("uc-cancel").hidden = !c;
+    ucShowErrors(null);
+  }
+  function ucOpen(editId) {
+    var pnl = $("uc-panel"); if (!pnl) return;
+    pnl.hidden = false; $("uc-toggle").setAttribute("aria-expanded", "true");
+    var c = editId && UC.get(editId);
+    ucFill(c && !c.deleted ? c : null);
+    renderUserCompounds();
+    try { pnl.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {}
+    if (editId) $("uc-name").focus();
+  }
+  function ucAfterChange() {
+    ucSync(S); persist(); M = C.computeAll(S, DTA);
+    renderProdPick(); renderInjEditor(); renderWindows(); compute(); renderUserCompounds();
+  }
+  function ucDelete(id) {
+    var c = UC.get(id); if (!c) return;
+    if (!confirm("Delete \u201c" + c.name + "\u201d from your saved compounds? It will also disappear from the FE calculator. Saved runs keep their own copy.")) return;
+    UC.remove(id);
+    S.userOff = (S.userOff || []).filter(function (x) { return x !== id; });
+    if (ucEditId === id) ucFill(null);
+    ucAfterChange(); setDirty(true);
+  }
+  function bindUserCompounds() {
+    if (!UC || !$("uc-panel")) return;
+    $("uc-toggle").addEventListener("click", function () {
+      var pnl = $("uc-panel");
+      if (pnl.hidden) ucOpen(); else { pnl.hidden = true; $("uc-toggle").setAttribute("aria-expanded", "false"); }
+    });
+    $("uc-cancel").addEventListener("click", function () { ucFill(null); });
+    document.querySelectorAll('input[name="uc-phase"]').forEach(function (r) {
+      r.addEventListener("change", function () {
+        var d = r.value === "liquid" ? "oxygenate" : "hydrocarbon";
+        document.querySelectorAll('input[name="uc-cls"]').forEach(function (x) { x.checked = x.value === d; });
+      });
+    });
+    $("uc-save").addEventListener("click", function () {
+      var ph = document.querySelector('input[name="uc-phase"]:checked');
+      var cat = C.PRESET_ORDER.map(function (id) { return C.PRESETS[id].name; });
+      var v = UC.validate({ id: ucEditId, name: $("uc-name").value, n: $("uc-n").value, formula: $("uc-formula").value, phase: ph ? ph.value : "gas",
+        cls: (document.querySelector('input[name="uc-cls"]:checked') || {}).value, cnum: $("uc-cnum").value }, cat);
+      if (!v.ok) { ucShowErrors(v.errors); return; }
+      if (ucEditId) UC.update(ucEditId, v.value);
+      else { var c = UC.add(v.value); S.userOff = (S.userOff || []).filter(function (x) { return x !== c.id; }); }
+      ucFill(null); ucAfterChange(); setDirty(true);
+    });
+    $("uc-panel").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-uc-edit],[data-uc-del]"); if (!b) return;
+      if (b.hasAttribute("data-uc-edit")) ucOpen(b.getAttribute("data-uc-edit")); else ucDelete(b.getAttribute("data-uc-del"));
+    });
+    root.addEventListener("storage", function (e) { if (e.key === UC.KEY) ucAfterChange(); });
+    renderUserCompounds();
+  }
+
+
+  /* ---------- v1.8.0 FE by product class ---------- */
+  /* Returns [{ id, p, fe, src }] for gas (mean over included injections) and liquids (whole-run FE). */
+  function classRows() {
+    var rows = [], inc = M.res.filter(function (r) { return r.included; });
+    S.gasIds.forEach(function (id) {
+      var p = C.P(id); if (!p) return;
+      var vals = inc.map(function (r) { return r.fe[id]; }).filter(function (v) { return isFinite(v); });
+      rows.push({ id: id, p: p, fe: vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : NaN, src: "gas" });
+    });
+    var wins = (M.wins || []).filter(function (w) { return !w.skip; });
+    S.liqIds.forEach(function (id) {
+      var p = C.P(id); if (!p) return;
+      var v = NaN;
+      if (S.liqMode !== "sample") {
+        var tot = 0, acc = 0, ok = wins.length > 0;
+        wins.forEach(function (w) { var dt = w.dt; if (isFinite(w.fe[id]) && isFinite(dt)) { acc += w.fe[id] * dt; tot += dt; } else ok = false; });
+        v = ok && tot > 0 ? acc / tot : NaN;
+      } else {
+        for (var i = wins.length - 1; i >= 0; i--) { var f = wins[i].feCum ? wins[i].feCum[id] : NaN; if (isFinite(f)) { v = f; break; } }
+      }
+      rows.push({ id: id, p: p, fe: v, src: "liquid" });
+    });
+    return rows;
+  }
+  function classOfRow(row) { return UC ? UC.classOf(row.p, (S.userDefs || {})[row.id]) : ""; }
+  function renderClassSummary() {
+    var el = $("st-class"); if (!el) return;
+    var rows = classRows(), cls = UC ? UC.CLASSES : [];
+    var any = rows.some(function (r) { return isFinite(r.fe); });
+    if (!any) { el.innerHTML = '<p class="gc-hint">No FE data yet.</p>'; return; }
+    var tot = 0, body = cls.map(function (c) {
+      var items = rows.filter(function (r) { return classOfRow(r) === c[0] && isFinite(r.fe); });
+      var sum = items.reduce(function (a, r) { return a + r.fe; }, 0); tot += sum;
+      return "<tr><th>" + c[1] + "</th><td>" + (items.length ? f2(sum) : "—") + "</td><td>" + items.length + "</td></tr>";
+    }).join("");
+    el.innerHTML = '<table><thead><tr><th>Class</th><th>FE (%)</th><th>Products</th></tr></thead><tbody>' + body +
+      '</tbody><tfoot><tr class="tot"><th>Total FE</th><td>' + f2(tot) + '</td><td></td></tr></tfoot></table>' +
+      '<p class="gc-hint">Hydrocarbons = CₓHᵧ (methane to C6), HER = H₂, oxygenates = products containing O (formate included), CO = CO. Saved compounds use the class chosen in “Add compound”.</p>';
+  }
+
+
+  /* ---------- v1.8.0 ASF alpha (carbon basis) ---------- */
+  function asfCnum(id, p) { return UC ? UC.cnumOf(p, (S.userDefs || {})[id]) : null; }
+  /* Hydrocarbons at one injection: relative moles N_i = FE_i / n_i */
+  function asfHydAtInj(r) {
+    var items = [];
+    S.gasIds.forEach(function (id) {
+      var p = C.P(id); if (!p || classOfRow({ id: id, p: p }) !== "hydrocarbon") return;
+      var f = r.fe[id]; if (!isFinite(f) || f <= 0 || !(p.n > 0)) return;
+      var cn = asfCnum(id, p); if (cn == null) return;
+      items.push({ cnum: cn, N: f / p.n });
+    });
+    return UC.asfFit(items);
+  }
+  function asfOxyWholeRun() {
+    var items = [];
+    classRows().forEach(function (row) {
+      if (classOfRow(row) !== "oxygenate" || !isFinite(row.fe) || row.fe <= 0 || !(row.p.n > 0)) return;
+      var cn = asfCnum(row.id, row.p); if (cn == null) return;
+      items.push({ cnum: cn, N: row.fe / row.p.n });
+    });
+    return UC.asfFit(items);
+  }
+  function asfPlotSVG(fit, title) {
+    if (!fit.ok) return "";
+    var W = 340, H = 210, L = 52, Rm = 10, T = 22, B = 38, pw = W - L - Rm, ph = H - T - B;
+    var pts = fit.table.filter(function (r) { return isFinite(r.y); });
+    var xs = pts.map(function (r) { return r.n; }), ys = pts.map(function (r) { return r.y; });
+    var x0 = Math.max(0, Math.min.apply(null, xs) - 0.5), x1 = Math.max.apply(null, xs) + 0.5;
+    var line = function (x) { return fit.intercept + fit.slope * x; };
+    var yA = ys.concat([line(x0), line(x1)]);
+    var y0 = Math.min.apply(null, yA), y1 = Math.max.apply(null, yA); if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
+    var pad = (y1 - y0) * 0.1; y0 -= pad; y1 += pad;
+    var X = function (x) { return L + (x - x0) / (x1 - x0) * pw; }, Y = function (y) { return T + (y1 - y) / (y1 - y0) * ph; };
+    var s = '<svg viewBox="0 0 ' + W + " " + H + '" class="asf-svg" role="img" aria-label="' + esc(title) + ' ASF plot">';
+    s += '<text x="' + (L + pw / 2) + '" y="14" text-anchor="middle" font-size="11" font-weight="600">' + esc(title) + "</text>";
+    for (var q = 0; q <= 4; q++) {
+      var yv = y0 + (y1 - y0) * q / 4, yy = Y(yv);
+      s += '<line x1="' + L + '" x2="' + (W - Rm) + '" y1="' + yy.toFixed(1) + '" y2="' + yy.toFixed(1) + '" stroke="#e3e8ee"/>' +
+        '<text x="' + (L - 4) + '" y="' + (yy + 3).toFixed(1) + '" text-anchor="end" font-size="9">' + yv.toFixed(1) + "</text>";
+    }
+    xs.forEach(function (x) { s += '<text x="' + X(x).toFixed(1) + '" y="' + (T + ph + 13) + '" text-anchor="middle" font-size="9">' + x + "</text>"; });
+    s += '<line x1="' + X(x0).toFixed(1) + '" y1="' + Y(line(x0)).toFixed(1) + '" x2="' + X(x1).toFixed(1) + '" y2="' + Y(line(x1)).toFixed(1) + '" stroke="#c2410c" stroke-width="1.5" stroke-dasharray="4 3"/>';
+    pts.forEach(function (r) { s += '<circle cx="' + X(r.n).toFixed(1) + '" cy="' + Y(r.y).toFixed(1) + '" r="4" fill="#1f3a68"><title>n = ' + r.n + ", ln(W_n/n) = " + r.y.toFixed(3) + "</title></circle>"; });
+    s += '<text x="' + (L + pw / 2) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="10">Carbon number n</text>' +
+      '<text x="12" y="' + (T + ph / 2) + '" text-anchor="middle" font-size="10" transform="rotate(-90 12 ' + (T + ph / 2) + ')">ln(W_n / n)</text></svg>';
+    return s;
+  }
+  function asfSummaryHTML(fit) {
+    if (!fit.ok) return '<span class="st-muted">' + esc(fit.reason) + "</span>";
+    return "α <b>" + fit.alpha.toFixed(3) + "</b> · R² <b>" + fit.r2.toFixed(4) + "</b> · points <b>" + fit.points + "</b> · slope " + fit.slope.toFixed(4) + " · intercept " + fit.intercept.toFixed(4);
+  }
+  function asfTableHTML(fit) {
+    if (!fit.table.length) return "";
+    return '<div class="asf-tablewrap"><table><thead><tr><th>n</th><th>N_n (rel.)</th><th>n·N_n</th><th>W_n</th><th>ln(W_n/n)</th></tr></thead><tbody>' +
+      fit.table.map(function (r) { return "<tr><td>" + r.n + "</td><td>" + sig(r.N, 4) + "</td><td>" + sig(r.nN, 4) + "</td><td>" + r.W.toFixed(4) + "</td><td>" + r.y.toFixed(4) + "</td></tr>"; }).join("") +
+      "</tbody></table></div>";
+  }
+  var asfSel = null;
+  function renderASF() {
+    var el = $("st-asf"); if (!el || !UC) return;
+    var withData = M.res.filter(function (r) { return r.has; });
+    if (!withData.length) { el.innerHTML = '<p class="gc-hint">No GC data yet.</p>' + oxyHTML(); return; }
+    if (asfSel == null || !withData.some(function (r) { return r.k === asfSel; })) asfSel = withData[withData.length - 1].k;
+    var rows = withData.map(function (r) {
+      var f = asfHydAtInj(r);
+      return "<tr" + (r.k === asfSel ? ' class="asf-sel"' : "") + '><td><button type="button" class="asf-pick" data-asf-k="' + r.k + '">#' + r.k + "</button></td><td>" + C.fmtClock(r.ms, true) + "</td><td>" +
+        (f.ok ? f.alpha.toFixed(3) : "—") + "</td><td>" + (f.ok ? f.r2.toFixed(3) : "—") + "</td><td>" + f.points + "</td><td>" + (r.included ? "" : "excl.") + "</td></tr>";
+    }).join("");
+    var selR = withData.filter(function (r) { return r.k === asfSel; })[0], fit = asfHydAtInj(selR);
+    el.innerHTML = '<h3>Hydrocarbons — α at each GC injection</h3>' +
+      '<p class="gc-hint">Hydrocarbon gases are measured at every injection, so α is fitted per injection from that injection\'s FE (relative moles N_i = FE_i / n_i). Tap an injection number to see its ASF plot and table. "excl." = injection excluded from block averages (still shown here).</p>' +
+      '<div class="asf-tablewrap"><table><thead><tr><th>Inj.</th><th>Clock (SGT)</th><th>α</th><th>R²</th><th>Points</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+      '<div class="asf-block"><h4>Injection #' + selR.k + " · " + C.fmtClock(selR.ms, true) + "</h4><p class=\"asf-kv\">" + asfSummaryHTML(fit) + "</p>" +
+      asfPlotSVG(fit, "Hydrocarbons, injection #" + selR.k) + asfTableHTML(fit) + "</div>" + oxyHTML();
+  }
+  function oxyHTML() {
+    var fo = asfOxyWholeRun();
+    var basis = C.isEndSample(S) ? "Oxygenates are measured once, in the end liquid sample, so oxygenate α is fitted once for the whole run from the end-sample FE." :
+      S.liqMode === "sample" ? "Older mid-run sampling run: oxygenate α uses the cumulative liquid FE at the last sample with data." : "Swap run: oxygenate α uses the time-weighted liquid FE over swap windows.";
+    return '<div class="asf-block"><h3>Oxygenates — α over the whole run</h3><p class="gc-hint">' + basis + '</p><p class="asf-kv">' + asfSummaryHTML(fo) + "</p>" +
+      asfPlotSVG(fo, "Oxygenates, whole run") + asfTableHTML(fo) + "</div>";
+  }
+
   /* ---------- products ---------- */
   /* v1.6.2: all products are tracked; on screen the common ones plus any with a value are shown, the rest fold away */
   var MAIN_GAS = ["H2", "CO", "CH4", "C2H4", "C2H6"], MAIN_LIQ = ["HCOO", "MeOH", "AcO", "MeCHO", "EtOH", "nPrOH"];
@@ -192,8 +429,11 @@
   function fold(html, n, what) { return n ? '<details class="st-fold st-more"><summary>Show all ' + what + " (" + n + " more)</summary>" + html + "</details>" : ""; }
   function renderProdPick() {
     function list(ids, phase) {
-      return C.PRESET_ORDER.filter(function (id) { return C.PRESETS[id].phase === phase; }).map(function (id) {
-        return '<label class="st-check st-check--sm"><input type="checkbox" data-prod="' + phase + '" value="' + id + '"' + (ids.indexOf(id) > -1 ? " checked" : "") + '><span>' + esc(pn(C.P(id))) + " · n = " + C.nE(id) + "</span></label>";
+      var order = C.PRESET_ORDER.concat(UC ? UC.list().map(function (c) { return c.id; }) : []);
+      return order.filter(function (id) { var p = C.P(id); return p && p.phase === phase; }).map(function (id) {
+        var u = UC && UC.isUserId(id);
+        return '<label class="st-check st-check--sm"><input type="checkbox" data-prod="' + phase + '" value="' + id + '"' + (ids.indexOf(id) > -1 ? " checked" : "") + '><span>' + esc(pn(C.P(id))) + " · n = " + C.nE(id) + (u ? " · your compound" : "") + "</span></label>" +
+          (u ? '<div class="uc-inline"><button type="button" class="btn btn--ghost uc-btn" data-uc-edit="' + esc(id) + '">Edit ' + esc(C.P(id).name) + '</button></div>' : "");
       }).join("");
     }
     $("st-prodpick").innerHTML = '<p class="st-sub">Gas (GC ppm)</p><div class="st-prodgrid">' + list(S.gasIds, "gas") + '</div><p class="st-sub">Liquid (HSGC / HPLC μM)</p><div class="st-prodgrid">' + list(S.liqIds, "liquid") + "</div>";
@@ -464,7 +704,7 @@
   function runAct(id, a) {
     store.all().then(function (list) {
       var r = list.filter(function (x) { return x.id === id; })[0]; if (!r) return;
-      if (a === "open") { if (dirty && !confirm("Replace the current unsaved inputs with “" + r.name + "”?")) return; S = C.migrate(JSON.parse(JSON.stringify(r.state))); openSw = {}; openWins = {}; persist(); setDirty(false); renderAll(); closeDlg(); toast("Opened " + r.name); }
+      if (a === "open") { if (dirty && !confirm("Replace the current unsaved inputs with “" + r.name + "”?")) return; ucRegister(r.state); S = C.migrate(JSON.parse(JSON.stringify(r.state))); ucSync(S); openSw = {}; openWins = {}; persist(); setDirty(false); renderAll(); closeDlg(); toast("Opened " + r.name); }
       else if (a === "json") dl(new Blob([C.backupJSON([r], root.APP_VERSION)], { type: "application/json" }), "stability-run_" + r.id.slice(-8) + ".json");
       else if (a === "del" && confirm("Delete “" + r.name + "” from this device? This cannot be undone.")) store.del(id).then(renderRuns).then(function () { toast("Deleted"); });
     });
@@ -502,7 +742,15 @@
         else if ((k = t.getAttribute("data-wc"))) { (L.c[k] = L.c[k] || {})[t.getAttribute("data-side")] = t.value; }
         changed(); return; }
       if ((k = t.getAttribute("data-prod"))) { var key = k === "gas" ? "gasIds" : "liqIds", ids = []; document.querySelectorAll('[data-prod="' + k + '"]:checked').forEach(function (c) { ids.push(c.value); });
-        S[key] = C.PRESET_ORDER.filter(function (id) { return ids.indexOf(id) > -1; }); persist(); setDirty(true); M = C.computeAll(S, DTA); renderInjEditor(); renderWindows(); compute(); }
+        var order = C.PRESET_ORDER.concat(UC ? UC.list().map(function (c) { return c.id; }) : []);
+        S[key] = order.filter(function (id) { return ids.indexOf(id) > -1; });
+        if (UC) { S.userOff = S.userOff || []; UC.list().forEach(function (c) {
+          if ((c.phase === "liquid" ? "liquid" : "gas") !== k) return;
+          var on = ids.indexOf(c.id) > -1, off = S.userOff.indexOf(c.id) > -1;
+          if (on && off) S.userOff = S.userOff.filter(function (x) { return x !== c.id; });
+          if (!on && !off) S.userOff.push(c.id);
+        }); }
+        persist(); setDirty(true); M = C.computeAll(S, DTA); renderInjEditor(); renderWindows(); compute(); }
     });
     document.addEventListener("change", function (e) {
       var k0 = e.target.getAttribute && e.target.getAttribute("data-s");
@@ -514,6 +762,7 @@
       if (e.target.type === "checkbox" && e.target.closest("[data-sw]")) e.target.dispatchEvent(new Event("input", { bubbles: true })); });
     document.addEventListener("click", function (e) {
       var b = e.target.closest("button, tr[data-goto]"); if (!b) return;
+      if (b.hasAttribute("data-asf-k")) { asfSel = +b.getAttribute("data-asf-k"); renderASF(); return; }
       var seg = b.closest("[data-seg]");
       if (seg && b.classList.contains("seg__btn")) { var sk = seg.getAttribute("data-seg"), was = S[sk]; S[sk] = b.dataset.v;
         if (sk === "liqMode" && was !== b.dataset.v) {
@@ -574,8 +823,9 @@
 
   function init() {
     S = load();
+    ucSync(S);
     $("st-eref").innerHTML = Object.keys(C.EREF).map(function (k) { return '<option value="' + k + '">' + esc(C.EREF[k].label) + "</option>"; }).join("");
-    bind(); M = C.computeAll(S, DTA); sel = currentInj(); renderAll();
+    bind(); bindUserCompounds(); M = C.computeAll(S, DTA); sel = currentInj(); renderAll();
     setInterval(tick, 1000);
     if (replanMsg) { var mb = document.createElement("div"); mb.className = "st-alert st-alert--soft st-replan"; mb.setAttribute("role", "status"); mb.textContent = replanMsg; $("st-msgs").parentNode.insertBefore(mb, $("st-msgs")); }
     if (upgraded) { persist(); setTimeout(function () {

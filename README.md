@@ -23,6 +23,17 @@ xdg-open /workspace/fe-calculator-suite/index.html
 
 ---
 
+## v1.8.0 — new C6 products, saved compounds, class breakdown, ASF α
+
+- **New online-GC products** (main calculator and stability page): 2-Methylpentane (C6H14, n = 38), cis-3-Hexene (C6H12, n = 36), trans-3-Hexene (C6H12, n = 36), placed after trans-2-Hexene. Saved runs from earlier versions get them on load (nothing else changes).
+- **Add compound**: save any number of compounds (name, n = positive integer, online GC gas or liquid, class, C number, optional formula). Stored in `localStorage` key `fecalc.userCompounds.v1`, shared by both pages; edit / delete (with confirmation). Deleted compounds stay as hidden records so saved runs still resolve name and n. The legacy **Custom** row still works and has class and C-number pickers.
+- **FE by product class**: Hydrocarbons (CₓHᵧ), HER (H₂), Oxygenates (products containing O, formate included), CO, plus Total FE. Excel: sheet `Class_breakdown` with a visible Class and C-number column; class FE = `SUMIF` over the Class column.
+- **Chain-growth probability α (Anderson–Schulz–Flory, carbon basis)**, separately for hydrocarbons and oxygenates. Products are grouped by carbon number (isomers summed): N_n = Σ FE_i/n_i; W_n = n·N_n / Σ k·N_k. Least-squares fit of ln(W_n/n) = n·ln α + ln((1−α)²/α) over carbon numbers with N_n > 0; α = exp(slope). Shows slope, intercept, R² and points; fewer than 2 carbon numbers → "Not enough carbon numbers (need ≥2)". A product without a C number (e.g. a Custom row left blank) is left out of the fit.
+  - Main calculator: one fit per class (gas = mean FE over injections with data; liquids = Q-based FE).
+  - Stability page: hydrocarbon α **per GC injection**; oxygenate α **once for the whole run** from the end liquid sample.
+  - Excel: `ASF_hydrocarbons` and `ASF_oxygenates` sheets, live `SUMIFS` / `SLOPE` / `INTERCEPT` / `EXP` / `RSQ`; blank ln cells for N_n = 0 so the fit ignores them. Plot column A (n) vs column E (ln(W_n/n)).
+- **Tests:** `node test-v180.js`; `python3 e2e-v180.py [base_url]` (360×740 and 390×844).
+
 ## Features
 
 1. **Faradaic Efficiency (FE)**

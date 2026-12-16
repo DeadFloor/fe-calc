@@ -140,6 +140,42 @@
         <div class="st-pad">
           <label class="st-check" id="st-eneg-wrap"><input type="checkbox" id="st-eneg"><span>Apply a minus sign to potentials at injection (type the magnitude; E = −|value|). Each injection can override this.</span></label>
           <details class="st-fold"><summary>Products tracked</summary><div id="st-prodpick"></div></details>
+
+            <div class="uc-wrap">
+              <button type="button" class="btn btn--ghost uc-toggle" id="uc-toggle" aria-expanded="false" aria-controls="uc-panel">+ Add compound (name, n)</button>
+              <div class="uc-panel" id="uc-panel" hidden>
+                <p class="uc-title" id="uc-form-title">Add compound</p>
+                <p class="gc-hint">Saved on this device and shown in both the FE calculator and the stability page.</p>
+                <label class="field"><span class="field__label">Compound name</span>
+                  <input class="input" type="text" id="uc-name" autocomplete="off" autocapitalize="none" placeholder="e.g. 2-Methylhexane" aria-describedby="uc-err-name">
+                  <span class="uc-err" id="uc-err-name" hidden></span></label>
+                <label class="field"><span class="field__label">Electrons per molecule n (from CO₂)</span>
+                  <input class="input" type="text" inputmode="numeric" pattern="[0-9]*" id="uc-n" placeholder="e.g. 44" aria-describedby="uc-err-n">
+                  <span class="uc-err" id="uc-err-n" hidden></span></label>
+                <fieldset class="uc-phase"><legend class="field__label">Measured by</legend>
+                  <label class="uc-radio"><input type="radio" name="uc-phase" value="gas" checked><span>Online GC (gas, ppm)</span></label>
+                  <label class="uc-radio"><input type="radio" name="uc-phase" value="liquid"><span>Liquid (HPLC / HSGC, μM)</span></label>
+                </fieldset>
+                <fieldset class="uc-phase"><legend class="field__label">Product class</legend>
+                  <label class="uc-radio"><input type="radio" name="uc-cls" value="hydrocarbon" checked><span>Hydrocarbon (CₓHᵧ)</span></label>
+                  <label class="uc-radio"><input type="radio" name="uc-cls" value="oxygenate"><span>Oxygenate (contains O; formate, alcohols, aldehydes, acids…)</span></label>
+                  <label class="uc-radio"><input type="radio" name="uc-cls" value="CO"><span>CO</span></label>
+                  <label class="uc-radio"><input type="radio" name="uc-cls" value="HER"><span>HER (H₂)</span></label>
+                  <span class="uc-err" id="uc-err-cls" hidden></span>
+                </fieldset>
+                <label class="field"><span class="field__label">Carbon number (C atoms per molecule, optional)</span>
+                  <input class="input" type="text" inputmode="numeric" pattern="[0-9]*" id="uc-cnum" placeholder="blank = from formula" aria-describedby="uc-err-cnum">
+                  <span class="uc-err" id="uc-err-cnum" hidden></span></label>
+                <label class="field"><span class="field__label">Formula (optional)</span>
+                  <input class="input" type="text" id="uc-formula" autocomplete="off" autocapitalize="none" placeholder="e.g. C7H16" aria-describedby="uc-err-formula">
+                  <span class="uc-err" id="uc-err-formula" hidden></span></label>
+                <div class="uc-actions">
+                  <button type="button" class="btn btn--primary uc-btn" id="uc-save">Save compound</button>
+                  <button type="button" class="btn btn--ghost uc-btn" id="uc-cancel" hidden>Cancel edit</button>
+                </div>
+                <div id="uc-list" class="uc-list"></div>
+              </div>
+            </div>
           <div class="st-row st-injnav">
             <button type="button" class="btn btn--ghost" id="ij-prev" aria-label="Previous injection">‹</button>
             <label class="st-grow"><span class="sr-only">Injection</span><select class="input" id="ij-sel"></select></label>
@@ -198,9 +234,23 @@
         </div>
       </article>
 
-      <!-- 9 Notes -->
+      <!-- 9 Class breakdown (v1.8.0) -->
+      <article class="calc-card" id="card-class">
+        <header class="calc-card__header"><h2 class="calc-card__title">9 · FE by product class</h2>
+          <p class="calc-card__desc">Hydrocarbons, HER, oxygenates and CO. Gas products: mean FE over all included injections. Liquid products: FE at the end sample (older mid-run sampling and swap runs: cumulative FE at the last sample, or the time-weighted FE over swap windows).</p></header>
+        <div class="st-pad"><div class="gc-class st-class" id="st-class"></div></div>
+      </article>
+
+      <!-- 10 ASF alpha (v1.8.0) -->
+      <article class="calc-card" id="card-asf">
+        <header class="calc-card__header"><h2 class="calc-card__title">10 · Chain-growth probability α (ASF)</h2>
+          <p class="calc-card__desc">Anderson–Schulz–Flory fit on a carbon basis, separately for hydrocarbons and oxygenates: W_n = n·N_n / Σ k·N_k; ln(W_n/n) = n·ln α + ln((1−α)²/α); α = exp(slope). Isomers with the same carbon number are summed.</p></header>
+        <div class="st-pad"><div class="gc-class gc-asf" id="st-asf"></div></div>
+      </article>
+
+      <!-- 10 Notes -->
       <article class="calc-card" id="card-notes">
-        <header class="calc-card__header"><h2 class="calc-card__title">9 · Run notes</h2></header>
+        <header class="calc-card__header"><h2 class="calc-card__title">11 · Run notes</h2></header>
         <div class="gc-grid">
           <label class="field gc-wide"><span class="field__label">Run name</span><input class="input" data-s="runName" autocomplete="off" placeholder="e.g. TEAB CP 24 h, Cu/Sigracet 28BC"></label>
           <label class="field gc-wide"><span class="field__label">Notes</span><textarea class="input st-notes" data-s="notes" rows="3"></textarea></label>
@@ -230,6 +280,7 @@
   <script src="../version.js"></script>
   <script src="../pwa.js" data-sw="../sw.js" data-scope="../" defer></script>
   <script src="../vendor/exceljs.min.js" defer></script>
+  <script src="../user-compounds.js" defer></script>
   <script src="./stability-core.js" defer></script>
   <script src="./stability.js" defer></script>
 </body>

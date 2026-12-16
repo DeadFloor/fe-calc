@@ -4,7 +4,7 @@ import asyncio, os, re, sys, json
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8788/stability/"
-SHOTS = sys.argv[2] if len(sys.argv) > 2 else "/workspace/fe-calc-shots/v1.7.1/"
+SHOTS = sys.argv[2] if len(sys.argv) > 2 else "/workspace/fe-calc-shots/v1.8.0/"
 os.makedirs(SHOTS, exist_ok=True)
 results = []
 
@@ -70,7 +70,7 @@ async def run_size(browser, w, h, take_shots):
     await page.goto(BASE, wait_until="networkidle")
     await page.wait_for_selector("#app-version, .app-header__title")
     ver = await page.evaluate("document.getElementById('app-version') && document.getElementById('app-version').textContent")
-    check(ver and "1.7.1" in ver, f"{name}: version shows 1.7.1 (got {ver!r})")
+    check(ver and "1.8.0" in ver, f"{name}: version shows 1.8.0 (got {ver!r})")
     title = await page.inner_text(".app-header__title")
     check("24" in title or "Stability" in title, f"{name}: title mentions stability/24 h ({title!r})")
     body = await page.inner_text("body")
@@ -195,7 +195,7 @@ async def main():
         for m in fails:
             print(" -", m)
         sys.exit(1)
-    print("PASS e2e stability v1.7.1")
+    print("PASS e2e stability v1.8.0")
 
 if __name__ == "__main__":
     asyncio.run(main())
