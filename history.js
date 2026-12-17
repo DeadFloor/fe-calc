@@ -104,7 +104,19 @@
   root.FEHistory = H;
 
   /* ---------- UI ---------- */
-  var store, GC, list = [], dirty = false, currentId = null, suppress = false;
+  var store, GC, list = [], dirty = false, currentId = null, suppress = false, AS = null;
+  var LINK = "fecalc.autosave.main.link.v1";
+  /* v1.9.0: overwrite exactly one existing entry (never creates a new one). Keeps its name and metadata. */
+  function putExisting(id, state) {
+    return store.all().then(function (all) {
+      var cur = null; all.forEach(function (r) { if (r.id === id) cur = r; });
+      if (!cur) return Promise.reject(new Error("entry missing"));
+      cur.state = JSON.parse(JSON.stringify(state)); cur.snapshot = GC.snapshot();
+      cur.updatedAt = new Date().toISOString(); cur.appVersion = root.APP_VERSION || "";
+      return store.put(cur);
+    }).then(function () { setDirty(false); return refresh(); });
+  }
+  function asLinked() { try { return JSON.parse(localStorage.getItem(LINK)); } catch (e) { return null; } }
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function sig(x, d) { return x == null || !isFinite(x) ? "—" : String(+x.toPrecision(d || 3)); }
@@ -161,25 +173,25 @@
     var meta = { name: $("hx-s-name").value, catalyst: $("hx-s-cat").value.trim(), electrolyte: $("hx-s-elec").value.trim() };
     if (mode === "update" && !confirm("Overwrite the saved run “" + (find(currentId) || {}).name + "” with the current inputs?")) return Promise.resolve();
     return saveRun(store, { mode: mode, openId: currentId, meta: meta, state: GC.getState(), snapshot: GC.snapshot() }).then(function (rec) {
-      currentId = rec.id; GC.exportMeta = { name: rec.name, catalyst: rec.catalyst, electrolyte: rec.electrolyte }; setDirty(false); closeDlg("hx-save-dlg");
+      currentId = rec.id; if (AS) AS.link(rec.id, rec.state); GC.exportMeta = { name: rec.name, catalyst: rec.catalyst, electrolyte: rec.electrolyte }; setDirty(false); closeDlg("hx-save-dlg");
       toast((mode === "update" ? "Updated “" : "Saved new “") + rec.name + "” on this device");
       var a = $("hx-save-dlg")._after; if (a) a(); return refresh();
     });
   }
   function newExperiment() {
-    function go() { suppress = true; GC.reset(); suppress = false; currentId = null; GC.exportMeta = null; setDirty(false); toast("New experiment — inputs cleared"); }
+    function go() { suppress = true; GC.reset(); suppress = false; currentId = null; if (AS) AS.unlink(); GC.exportMeta = null; setDirty(false); toast("New experiment — inputs cleared"); }
     if (dirty && confirm("Save the current experiment before clearing?\nOK = save first · Cancel = continue")) { openSave(go); return; }
     if (!dirty || confirm("Clear all inputs and start a new experiment?")) go();
   }
   function act(id, a) {
     var r = find(id); if (!r) return;
     if (a === "open") { if (dirty && !confirm("Unsaved changes in the calculator will be replaced. Continue?")) return;
-      suppress = true; GC.load(r.state); suppress = false; currentId = r.id; GC.exportMeta = { name: r.name, catalyst: r.catalyst, electrolyte: r.electrolyte }; setDirty(false); closeDlg("hx-list-dlg"); toast("Opened “" + r.name + "”"); render(); }
+      suppress = true; GC.load(r.state); suppress = false; currentId = r.id; if (AS) AS.link(r.id, GC.getState()); GC.exportMeta = { name: r.name, catalyst: r.catalyst, electrolyte: r.electrolyte }; setDirty(false); closeDlg("hx-list-dlg"); toast("Opened “" + r.name + "”"); render(); }
     else if (a === "dup") { var d = duplicate(r); store.put(d).then(refresh).then(function () { toast("Duplicated as “" + d.name + "”"); }); }
     else if (a === "csv") withState(r, GC.csv);
     else if (a === "xlsx") withState(r, GC.xlsx);
     else if (a === "rename") { var n = prompt("Rename experiment", r.name); if (n && n.trim()) { r.name = n.trim(); r.updatedAt = new Date().toISOString(); store.put(r).then(refresh); } }
-    else if (a === "del") { if (confirm("Delete “" + r.name + "” from this device? This cannot be undone.")) store.del(r.id).then(function () { if (currentId === r.id) currentId = null; return refresh(); }).then(function () { toast("Deleted"); }); }
+    else if (a === "del") { if (confirm("Delete “" + r.name + "” from this device? This cannot be undone.")) store.del(r.id).then(function () { if (currentId === r.id) currentId = null; if (AS && asLinked() === r.id) AS.unlink(); return refresh(); }).then(function () { toast("Deleted"); }); }
   }
   function backup() {
     store.all().then(function (all) {
@@ -209,6 +221,21 @@
       mk("demo-b", "Ag foil −0.9 V", 2, "-0.90", 97.1, [{ name: "Carbon monoxide (CO)", fe: 88.0 }, { name: "Hydrogen (H₂)", fe: 9.1 }], "Ag foil", "0.5 M KHCO₃"),
       mk("demo-c", "SnO₂ formate screen", 6, "-1.10", 84.3, [{ name: "Formate (HCOO⁻)", fe: 61.2 }, { name: "Hydrogen (H₂)", fe: 18.0 }], "SnO₂/C", "1 M KOH")];
   }
+  /* v1.9.0 auto-save: active only while the current run is linked to a saved entry. */
+  function initAutosave() {
+    if (!root.FEAutosave || AS) return;
+    AS = root.FEAutosave.attach({ linkKey: LINK, bar: document.querySelector("#section-gc .hx-bar"),
+      getState: function () { return GC.getState(); }, put: putExisting });
+    root.FEHistoryUI.autosave = AS;
+    var id = asLinked();
+    if (id) {
+      var r = find(id);
+      if (!r) { AS.unlink(); return; }
+      currentId = id; GC.exportMeta = { name: r.name, catalyst: r.catalyst, electrolyte: r.electrolyte };
+      /* baseline = the entry as stored, so edits made before a reload are still auto-saved */
+      AS.link(id, r.state);
+    }
+  }
   function init() {
     GC = root.GCFE; if (!GC || !$("hx-open")) return;
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then(function (ok) { var e = $("hx-persist"); if (e) e.textContent = ok ? "Persistent storage granted." : "Browser may evict data under storage pressure."; }); } catch (e) {}
@@ -216,7 +243,7 @@
     (/[#&]hxdemo/.test(location.hash) ? Promise.resolve(memStore()) : openStore()).then(function (s) { store = s; $("hx-backend").textContent = s.kind;
       /* #hxdemo: preview-only sample cards (used for screenshots); never runs otherwise */
       if (/[#&]hxdemo/.test(location.hash)) return Promise.all(demoRecs().map(function (r) { return s.put(r); })).then(refresh);
-      return refresh(); });
+      return refresh().then(initAutosave); });
     $("hx-open").addEventListener("click", function () { refresh(); openDlg("hx-list-dlg"); });
     $("hx-save").addEventListener("click", function () { openSave(); });
     $("hx-new").addEventListener("click", newExperiment);
@@ -230,6 +257,6 @@
     if (/[#&]hx=list/.test(location.hash)) setTimeout(function () { openDlg("hx-list-dlg"); }, 300);
     if (/[#&]hx=save/.test(location.hash)) setTimeout(function () { openSave(); }, 300);
   }
-  root.FEHistoryUI = { _save: function (name, mode) { $("hx-s-name").value = name; return doSave(mode || "new"); }, _new: function () { suppress = true; GC.reset(); suppress = false; currentId = null; setDirty(false); }, _openSave: openSave, _list: function () { return list; }, _act: act, _refresh: function () { return refresh(); }, _store: function () { return store; } };
+  root.FEHistoryUI = { _save: function (name, mode) { $("hx-s-name").value = name; return doSave(mode || "new"); }, _new: function () { suppress = true; GC.reset(); suppress = false; currentId = null; if (AS) AS.unlink(); setDirty(false); }, _openSave: openSave, _list: function () { return list; }, _act: act, _refresh: function () { return refresh(); }, _store: function () { return store; } };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(init, 0); }); else setTimeout(init, 0);
 })(typeof window !== "undefined" ? window : this);

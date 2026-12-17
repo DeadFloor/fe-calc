@@ -682,11 +682,38 @@
   }
 
   /* ---------- saved runs ---------- */
+  /* ---------- v1.9.0 auto-save ---------- */
+  var AS = null, ASLINK = "fecalc.autosave.stab.link.v1";
+  function asLinked() { try { return JSON.parse(localStorage.getItem(ASLINK)); } catch (e) { return null; } }
+  function asPutExisting(id, state) {
+    return store.all().then(function (list) {
+      var cur = list.filter(function (x) { return x.id === id; })[0];
+      if (!cur) return Promise.reject(new Error("entry missing"));
+      var k = M.chk;
+      cur.state = JSON.parse(JSON.stringify(state));
+      cur.summary = { driftMV: k ? k.driftMV : null, nInj: M.res.filter(function (r) { return r.has; }).length, flagged: k ? k.flagged.length : 0 };
+      cur.updatedAt = new Date().toISOString(); cur.appVersion = root.APP_VERSION || "";
+      return store.put(cur);
+    }).then(function () { setDirty(false); });
+  }
+  function initAutosave() {
+    if (!root.FEAutosave || AS) return Promise.resolve();
+    AS = root.FEAutosave.attach({ linkKey: ASLINK, bar: document.querySelector(".st-bar"),
+      getState: function () { return S; }, put: asPutExisting });
+    var id = asLinked();
+    if (!id) return Promise.resolve();
+    return store.all().then(function (list) {
+      var r = list.filter(function (x) { return x.id === id; })[0];
+      if (!r) { AS.unlink(); return; }
+      AS.link(id, C.migrate(JSON.parse(JSON.stringify(r.state))));
+    });
+  }
+
   function saveRun() {
     var now = new Date().toISOString(), k = M.chk;
     var rec = { id: uid(), name: (S.runName || "").trim() || "Stability run " + C.fmtISO(Date.now()).slice(0, 16), createdAt: now, appVersion: root.APP_VERSION || "",
       state: JSON.parse(JSON.stringify(S)), summary: { driftMV: k ? k.driftMV : null, nInj: M.res.filter(function (r) { return r.has; }).length, flagged: k ? k.flagged.length : 0 } };
-    return store.put(rec).then(function () { setDirty(false); toast("Saved as a new record: " + rec.name); });
+    return store.put(rec).then(function () { if (AS) AS.link(rec.id, rec.state); setDirty(false); toast("Saved as a new record: " + rec.name); });
   }
   function renderRuns() {
     return store.all().then(function (list) {
@@ -704,9 +731,9 @@
   function runAct(id, a) {
     store.all().then(function (list) {
       var r = list.filter(function (x) { return x.id === id; })[0]; if (!r) return;
-      if (a === "open") { if (dirty && !confirm("Replace the current unsaved inputs with “" + r.name + "”?")) return; ucRegister(r.state); S = C.migrate(JSON.parse(JSON.stringify(r.state))); ucSync(S); openSw = {}; openWins = {}; persist(); setDirty(false); renderAll(); closeDlg(); toast("Opened " + r.name); }
+      if (a === "open") { if (dirty && !confirm("Replace the current unsaved inputs with “" + r.name + "”?")) return; ucRegister(r.state); S = C.migrate(JSON.parse(JSON.stringify(r.state))); ucSync(S); openSw = {}; openWins = {}; persist(); setDirty(false); renderAll(); if (AS) AS.link(r.id, S); closeDlg(); toast("Opened " + r.name); }
       else if (a === "json") dl(new Blob([C.backupJSON([r], root.APP_VERSION)], { type: "application/json" }), "stability-run_" + r.id.slice(-8) + ".json");
-      else if (a === "del" && confirm("Delete “" + r.name + "” from this device? This cannot be undone.")) store.del(id).then(renderRuns).then(function () { toast("Deleted"); });
+      else if (a === "del" && confirm("Delete “" + r.name + "” from this device? This cannot be undone.")) store.del(id).then(function () { if (AS && asLinked() === id) AS.unlink(); }).then(renderRuns).then(function () { toast("Deleted"); });
     });
   }
   function closeDlg() { var d = $("st-runs-dlg"); if (d.close) d.close(); else d.removeAttribute("open"); }
@@ -804,7 +831,7 @@
         case "st-save": saveRun(); break;
         case "st-open": renderRuns().then(function () { var d = $("st-runs-dlg"); if (d.showModal) d.showModal(); else d.setAttribute("open", ""); }); break;
         case "st-backup": store.all().then(function (l) { dl(new Blob([C.backupJSON(l, root.APP_VERSION)], { type: "application/json" }), "stability-backup_" + stamp() + ".json"); }); break;
-        case "st-new": if (!confirm("Clear all inputs and start a new run? Save first if you want to keep this one.")) break; S = C.defaults(); sel = 1; openSw = {}; openWins = {}; persist(); setDirty(false); setDTA(null, true); if (blobs) blobs.del("dta").catch(function () {}); renderAll(); break;
+        case "st-new": if (!confirm("Clear all inputs and start a new run? Save first if you want to keep this one.")) break; S = C.defaults(); sel = 1; openSw = {}; openWins = {}; persist(); setDirty(false); if (AS) AS.unlink(); setDTA(null, true); if (blobs) blobs.del("dta").catch(function () {}); renderAll(); break;
       }
     });
     document.addEventListener("toggle", function (e) { var d = e.target; if (d.matches && d.matches("details[data-win]")) openWins[+d.getAttribute("data-win")] = d.open; if (d.matches && d.matches("details[data-sw]")) openSw[+d.getAttribute("data-sw")] = d.open; }, true);
@@ -832,7 +859,7 @@
       var startMsg = "Run moved to the new default start " + C.fmtClock(C.parseSGT(S.runStart)) + " SGT (nothing was logged).";
       toast(upgraded === "v170start" ? (replanMsg ? replanMsg + " " + startMsg : startMsg) : upgraded === "v170" ? (replanMsg || "Plan updated to 24 h, 1697 s injections and one end liquid sample.") : upgraded === "start" ? startMsg : "Updated to 1 mL HSGC sampling every " + S.liqH + " h: " + (S.swaps.length + 1) + " samples, no electrolyte swaps.");
     }, 300); }
-    openStores().then(function () { if (blobs) return blobs.get("dta").then(function (d) { if (d && d.n) setDTA(d); }); }).catch(function () {});
+    openStores().then(function () { if (blobs) return blobs.get("dta").then(function (d) { if (d && d.n) setDTA(d); }); }).catch(function () {}).then(function () { return initAutosave(); });
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     root.StabUI = { state: function () { return S; }, model: function () { return M; }, exportXlsx: exportXlsx, setDTA: setDTA, saveRun: saveRun, runs: function () { return store.all(); }, select: function (k) { sel = k; renderInjSelect(); renderInjEditor(); compute(); }, renderAll: renderAll, load: function (st) { S = st; persist(); renderAll(); } };
   }

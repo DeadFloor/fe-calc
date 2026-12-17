@@ -772,7 +772,7 @@
     var P = PRESETS[id];
     return { id: id, name: P.name, label: P.label, formula: P.formula, n: P.n, phase: P.phase, detector: P.detector, hex: P.hex };
   }
-  var SCHEMA = 6; /* 5 = full chemical names Name (formula); 6 (v1.8.0) = adds 2-methylpentane, cis-3-hexene, trans-3-hexene */
+  var SCHEMA = 7; /* 5 = full chemical names Name (formula); 6 (v1.8.0) = adds 2-methylpentane, cis-3-hexene, trans-3-hexene; 7 (v1.8.1) = averaging window, default injections 2-4 */
   function defaults() {
     return {
       schema: SCHEMA,
@@ -866,6 +866,17 @@
       S.products = next;
       S.schema = SCHEMA;
     }
+    /* v1.8.1: default averaging window = injections 2-4. Earlier versions had no window or ticks (always averaged all injections),
+       so every older run gets the default; a run that already stores a window keeps it. */
+    if (!(S.schema >= 7)) {
+      if (S.avgFrom == null) S.avgFrom = "2";
+      if (S.avgTo == null) S.avgTo = "4";
+      if (!S.avgTicks || typeof S.avgTicks !== "object") S.avgTicks = {};
+      S.schema = 7;
+    }
+    if (S.avgFrom == null) S.avgFrom = "2";
+    if (S.avgTo == null) S.avgTo = "4";
+    if (!S.avgTicks || typeof S.avgTicks !== "object") S.avgTicks = {};
     S.products.forEach(function (p) {
       var P = PRESETS[p.id];
       if (P) {
@@ -1030,6 +1041,40 @@
     if (n > 1) { a.forEach(function (v) { s += (v - m) * (v - m); }); s = Math.sqrt(s / (n - 1)); } else s = NaN;
     return { m: m, sd: s, n: n };
   }
+  /* ===== v1.8.1 averaging window (default injections 2-4) =====
+     Injection # = position in time order (the # shown in the results table).
+     S.avgFrom / S.avgTo: window bounds (strings). S.avgTicks: {"<injection index>": true|false} manual overrides of single injections.
+     Included = override if set, else (# >= from and # <= to). */
+  function avgInt(v, d) { var x = parseInt(String(v == null ? "" : v).trim(), 10); return isFinite(x) ? x : d; }
+  function avgWindow(order) {
+    order = order || sortedInj();
+    var n = order.length, notes = [];
+    var from = avgInt(S.avgFrom, 2), to = avgInt(S.avgTo, 4);
+    if (from < 1) { notes.push("“From” must be at least 1; using 1."); from = 1; }
+    if (to < from) { notes.push("“To” is before “from”; using " + from + "."); to = from; }
+    var effTo = to;
+    if (from > n) notes.push("Only " + n + " injection" + (n === 1 ? "" : "s") + ": none numbered #" + from + " or later, so no injection is in the window.");
+    else if (to > n) { effTo = n; notes.push("Only " + n + " injections: averaging #" + from + "–#" + n + " (requested #" + from + "–#" + to + ")."); }
+    var ticks = S.avgTicks || {}, num = {}, inc = {};
+    order.forEach(function (o, k) {
+      var no = k + 1; num[o.i] = no;
+      var base = no >= from && no <= effTo;
+      var ov = ticks[String(o.i)];
+      inc[o.i] = typeof ov === "boolean" ? ov : base;
+    });
+    return { n: n, from: from, to: to, effTo: effTo, num: num, inc: inc, notes: notes, ticks: ticks };
+  }
+  function avgData(order, results) {
+    var W = avgWindow(order);
+    return order.filter(function (o) { return results[o.i] && results[o.i].any && W.inc[o.i]; }).map(function (o) { return { t: o.v.t, r: results[o.i], i: o.i, v: o.v }; });
+  }
+  function avgLabel(order) {
+    var W = avgWindow(order);
+    var s = "#" + W.from + "–#" + W.effTo;
+    if (Object.keys(W.ticks).length) s += " with manual include/exclude";
+    return s;
+  }
+  GC.avgWindow = avgWindow;
   function aggregate(data, c) {
     var agg = { per: {}, any: data.length > 0 };
     S.products.forEach(function (p) {
@@ -1045,7 +1090,7 @@
   function renderChart(results, order, c, liqRes) {
     var el = $("gc-chart"); if (!el) return;
     liqRes = liqRes || {};
-    var data = order.filter(function (o) { return results[o.i].any; }).map(function (o) { return { t: o.v.t, r: results[o.i] }; });
+    var data = avgData(order, results);
     var isFE = chartMode === "fe", key = isFE ? "fe" : "j";
     var dual = isFE; /* FE bars (left) + j_i lines (right) */
     var avg = chartView === "avg" && data.length > 0, xTitle = "Injection time (s)";
@@ -1058,7 +1103,7 @@
         ag.tot.fe.m = (isFinite(ag.tot.fe.m) ? ag.tot.fe.m : 0) + L.fe;
         ag.tot.j.m = (isFinite(ag.tot.j.m) ? ag.tot.j.m : 0) + L.j;
       });
-      xTitle = "Average of " + data.length + " injection" + (data.length > 1 ? "s" : "") + " (" + data.map(function (d) { return esc(d.t); }).join(", ") + " min)";
+      xTitle = "Average of " + data.length + " injection" + (data.length > 1 ? "s" : "") + " (" + data.map(function (d) { return esc(d.t); }).join(", ") + " min, injections " + avgLabel(order) + ")";
       data = [{ t: "Mean (n = " + data.length + ")", r: ag }];
     }
     var present = S.products.filter(function (p) {
@@ -1407,8 +1452,26 @@
     if (!fh.table.length && !fo.table.length) { el.innerHTML = ""; return; }
     el.innerHTML = '<h3>Chain-growth probability α (Anderson–Schulz–Flory, carbon basis)</h3>' +
       '<p class="gc-hint">W_n = n·N_n / Σ k·N_k within the class; ln(W_n/n) = n·ln α + ln((1−α)²/α), fitted by least squares; α = exp(slope). Isomers with the same carbon number are summed. Relative moles N_i = FE_i / n_i.</p>' +
-      asfBlockHTML("Hydrocarbons", fh, "Mean FE over injections with data.") +
+      asfBlockHTML("Hydrocarbons", fh, "Mean FE over the averaged injections (" + avgLabel(sortedInj()) + ").") +
       asfBlockHTML("Oxygenates", fo, "Q-based liquid FE.");
+  }
+  function renderAvgControl(order, results, AGd) {
+    var f = $("gc-avg-from"), t = $("gc-avg-to"), note = $("gc-avg-note"); if (!f || !t || !note) return;
+    if (document.activeElement !== f) f.value = S.avgFrom == null ? "2" : S.avgFrom;
+    if (document.activeElement !== t) t.value = S.avgTo == null ? "4" : S.avgTo;
+    var W = avgWindow(order), msg = [];
+    var fi = avgInt(S.avgFrom, NaN), ti = avgInt(S.avgTo, NaN);
+    if (!isFinite(fi) || !isFinite(ti)) msg.push("Enter whole injection numbers (defaults 2 and 4 are used while a field is empty or invalid).");
+    if (isFinite(fi) && (fi < 1 || fi > W.n)) msg.push("“From” must be between 1 and " + W.n + ".");
+    if (isFinite(ti) && (ti < 1 || (ti > W.n && !(ti === 4 && String(S.avgTo) === "4")))) msg.push("“To” must be between 1 and " + W.n + ".");
+    if (isFinite(fi) && isFinite(ti) && ti < fi) msg.push("“To” must not be before “from”.");
+    W.notes.forEach(function (x) { if (msg.indexOf(x) < 0) msg.push(x); });
+    var nums = AGd.map(function (d) { return "#" + W.num[d.i]; });
+    var nt = Object.keys(W.ticks).length;
+    msg.push("Averaging " + (nums.length ? "injection" + (nums.length > 1 ? "s " : " ") + nums.join(", ") : "no injection") +
+      " (window #" + W.from + "–#" + W.effTo + (nt ? ", " + nt + " manual include/exclude" : "") + "). Default: injections 2–4. Use the “In average” ticks in the table to include or exclude single injections.");
+    if (!nums.length && order.some(function (o) { return results[o.i].any; })) msg.push("No injection with data is averaged: mean FE, class breakdown and α are blank.");
+    note.textContent = msg.join(" ");
   }
   function renderClassSummary(AG, liqRes, tc) {
     var el = $("gc-class"); if (!el) return;
@@ -1418,7 +1481,7 @@
       else { var L = liqRes[p.id]; if (L && isFinite(L.fe)) { feById[p.id] = L.fe; any = true; } }
     });
     if (!any) { el.innerHTML = ""; return; }
-    el.innerHTML = classTableHTML(classBreakdown(feById), "Gas products: mean FE over injections with data. Liquid products: Q-based FE. Hydrocarbons = CₓHᵧ (methane to C6), HER = H₂, oxygenates = products containing O (formate included), CO = CO.");
+    el.innerHTML = classTableHTML(classBreakdown(feById), "Gas products: mean FE over the averaged injections (" + avgLabel(sortedInj()) + "). Liquid products: Q-based FE. Hydrocarbons = CₓHᵧ (methane to C6), HER = H₂, oxygenates = products containing O (formate included), CO = CO.");
   }
   function update() {
     var c = cond();
@@ -1477,12 +1540,18 @@
     // table
     var gases = S.products.filter(isGas);
     /* Product × injection table: sticky product-name column, no name truncation */
+    var Wavg = avgWindow(order);
     var head = '<tr><th class="gc-sticky-col">Product</th>' + order.map(function (o, i) {
-      return "<th>#" + (o.i + 1) + "<br><span class=\"gc-th-sub\">" + esc(fmtT(o.v.t)) + "</span></th>";
-    }).join("") + "<th>mean ± SD</th></tr>";
+      return "<th class=\"" + (Wavg.inc[o.i] ? "gc-in-avg" : "gc-out-avg") + "\">#" + (i + 1) + "<br><span class=\"gc-th-sub\">" + esc(fmtT(o.v.t)) + "</span></th>";
+    }).join("") + "<th>mean ± SD<br><span class=\"gc-th-sub\">" + esc(avgLabel(order)) + "</span></th></tr>";
+    head += '<tr class="gc-avg-ticks"><th class="gc-sticky-col">In average</th>' + order.map(function (o, i) {
+      return '<td><label class="gc-avg-tick"><input type="checkbox" data-avg-tick="' + o.i + '"' + (Wavg.inc[o.i] ? " checked" : "") + ' aria-label="Include injection #' + (i + 1) + ' in the average"></label></td>';
+    }).join("") + "<td></td></tr>";
     var rows = "", tc = 0;
     order.forEach(function (o) { if (results[o.i].any) tc++; });
-    var AG = tc ? aggregate(order.filter(function (o) { return results[o.i].any; }).map(function (o) { return { t: o.v.t, r: results[o.i] }; }), c) : { per: {}, tot: { fe: { m: NaN, sd: NaN } } };
+    var AGd = avgData(order, results);
+    var AG = AGd.length ? aggregate(AGd, c) : { per: {}, tot: { fe: { m: NaN, sd: NaN } } };
+    renderAvgControl(order, results, AGd);
     var showEmpty = !!S.showEmpty;
     gases.forEach(function (p) {
       var hasAny = order.some(function (o) { return results[o.i].per[p.id]; });
@@ -1574,10 +1643,11 @@
     var round = function (v) { return isFinite(v) ? +(+v).toPrecision(tpl.sigFigs) : null; };
     var aoa = [cols.map(function (c2) { return c2.h; })];
     D.forEach(function (o) { aoa.push(cols.map(function (col) { return round(rowVal(o, col)); })); });
+    var Dw = avgData(L.order, L.results);
     if (D.length) (tpl.summaryRows || []).forEach(function (lab) {
       aoa.push(cols.map(function (col, ci) {
-        if (ci === 0 && col.f === "t") return lab + " (n=" + D.length + ")";
-        var s = mstat(D.map(function (o) { return rowVal(o, col); }).filter(isFinite));
+        if (ci === 0 && col.f === "t") return lab + " (n=" + Dw.length + ", " + avgLabel(L.order) + ")";
+        var s = mstat(Dw.map(function (o) { return rowVal(o, col); }).filter(isFinite));
         return round(lab === "SD" ? s.sd : s.m);
       }));
     });
@@ -1750,14 +1820,35 @@
     put("C" + rFeH1, "j (mA/cm2)"); mg("C" + rFeH1, "C" + rFeH2); put("D" + rFeH1, "FE (%)"); mg("D" + rFeH1, "AB" + rFeH1);
     put("AG" + rFeH1, "Experimental Comments"); if (S.notes) put("AG" + rFeH2, S.notes);
     REF_GAS.forEach(function (k, g) { put(colL(3 + g) + rFeH2, REF_GAS_LBL[g]); }); put("AB" + rFeH2, "Sum");
-    put("A" + rFeAvg, "Average (1-" + N + ")");
-    var fa = function (c) { return "AVERAGE(" + c + rFe0 + ":" + c + (rFe0 + N - 1) + ")"; };
+    /* v1.8.1 averaging window: AC = injection # (time order), AD = manual override (1/0, blank = follow window),
+       AE = in average (live formula from the window bounds BH/BJ written below the tables). */
+    var Wall = avgWindow(L.order), nAll = L.order.length;
+    var aTop = Math.max(maxR + 1, rExNe) + 3 + (S.products.some(function (p) { return NEW_GAS_180.indexOf(p.id) > -1 || !PRESETS[p.id]; }) ? 40 : 0);
+    /* bounds rows are placed after all blocks; compute exactly: */
+    var extraN = S.products.filter(function (p) { return NEW_GAS_180.indexOf(p.id) > -1 || !PRESETS[p.id]; });
+    var extraRows = extraN.length ? 4 + extraN.filter(isGas).length + (extraN.some(function (p) { return !isGas(p); }) ? 2 + extraN.filter(function (p) { return !isGas(p); }).length : 0) : 0;
+    var base0 = Math.max(Math.max(maxR + 1, rExNe) + 3, 0);
+    var wTitle = base0 + (extraN.length ? extraRows + 5 : 0);
+    var wFrom = "$BH$3", wTo = "$BJ$3", wN = "$BL$3";
+    put("AC" + rFeH2, "Inj #"); put("AD" + rFeH2, "Manual incl. (1/0)"); put("AE" + rFeH2, "In average");
+    var feRowOf = {};
+    D.forEach(function (o, i) {
+      var rr = rFe0 + i, no = Wall.num[o.i], ov = Wall.ticks[String(o.i)];
+      feRowOf[i] = rr;
+      put("AC" + rr, no);
+      if (typeof ov === "boolean") put("AD" + rr, ov ? 1 : 0);
+      put("AE" + rr, F('IF(AD' + rr + '<>"",N(AD' + rr + '),IF(AND(AC' + rr + '>=' + wFrom + ',AC' + rr + '<=MIN(' + wTo + ',' + wN + ')),1,0))', Wall.inc[o.i] ? 1 : 0));
+    });
+    var feLast = rFe0 + N - 1, incR = "$AE$" + rFe0 + ":$AE$" + feLast;
+    var Dw = D.filter(function (o) { return Wall.inc[o.i]; });
+    put("A" + rFeAvg, "Average (#" + Wall.from + "-#" + Wall.effTo + ")");
+    var fa = function (c) { return 'IFERROR(AVERAGEIFS(' + c + rFe0 + ":" + c + feLast + "," + incR + ',1),"")'; };
     ["B", "C"].forEach(function (c) { put(c + rFeAvg, F(fa(c))); });
     var agFE = {};
     REF_GAS.forEach(function (k, g) {
       var c = colL(3 + g), have = false; for (var i = 0; i < N; i++) if (ws[c + (rFe0 + i)]) have = true;
       if (!have) return;
-      var vals = D.map(function (o) { var x = L.results[o.i].per[k]; return x ? x.fe : NaN; }).filter(isFinite);
+      var vals = Dw.map(function (o) { var x = L.results[o.i].per[k]; return x ? x.fe : NaN; }).filter(isFinite);
       agFE[k] = mstat(vals).m; put(c + rFeAvg, F(fa(c), agFE[k]));
     });
     put("AB" + rFeAvg, F(fa("AB")));
@@ -1827,9 +1918,20 @@
 
     /* --- v1.8.0 additional products block (below the reference layout): new online-GC C6 products, user compounds, old Custom rows.
        Name and n are visible cells; ppm, FE and j are live formulas referencing them. Does not change the reference cells above. --- */
+    /* v1.8.1 averaging-window block (bounds in BH/BJ/BL, as referenced by column AE) */
+    function writeAvgBlock(t) {
+      var Wx = avgWindow(L.order);
+      t = 2;
+      put("BF" + t, "Averaging window (v1.8.1)");
+      put("BF" + (t + 1), "Average injections from"); put("BH" + (t + 1), Wx.from);
+      put("BI" + (t + 1), "to"); put("BJ" + (t + 1), Wx.to);
+      put("BK" + (t + 1), "Injections"); put("BL" + (t + 1), nAll);
+      put("BF" + (t + 2), "Default window: injections 2-4. In average (AE) = manual flag (AD) if set, else Inj # (AC) between 'from' and min('to', injections). Edit BH/BJ to change the window; averages use AVERAGEIFS on AE = 1 and are blank if nothing is averaged.");
+      ref.rows.avgWin = { title: t, from: "BH" + (t + 1), to: "BJ" + (t + 1) };
+    }
     var extra = S.products.filter(function (p) { return NEW_GAS_180.indexOf(p.id) > -1 || !PRESETS[p.id]; }), xRow = {};
     var ref = { ws: ws, name: nm, merges: merges, rows: { first: rFirst, last: rLast, avgPpm: rAvgPpm, feH1: rFeH1, feH2: rFeH2, fe0: rFe0, feAvg: rFeAvg, liqT: rLiqT, liqH: rLiqH, we: rWE, ce: rCE, qw: rQw, qc: rQc, lfe: rLFE, ov: rOv, ovH: rOvH, ovFE: rOvFE, ovJ: rOvJ, fm: rFm, C: rC, H: rH, O: rO, Ne: rNe, ex: rEx, exFE: rExFE, exJ: rExJ, exC: rExC, exNe: rExNe } };
-    if (!extra.length) return ref;
+    if (!extra.length) { writeAvgBlock(Math.max(maxR + 1, rExNe) + 3); ws["!ref"] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(maxR, 1), c: Math.max(maxC, 64) } }); return ref; }
     var x0 = Math.max(maxR + 1, rExNe) + 3; /* 1-based first row of the block */
     put("A" + x0, "Additional products (v1.8.0): 2-methylpentane, cis-3-hexene, trans-3-hexene, saved compounds and Custom rows");
     put("A" + (x0 + 1), "Gas FE (%) = n·F·(ppm·1e-6)·ṅ / |I|·100, ṅ = P·(flow·1e-6/60)/(R·T); liquid FE (%) = n·F·(c_WE·V_W + c_CE·V_C)/Q·100. j_i = FE_i/100·|j|. Blank = not measured.");
@@ -1847,18 +1949,20 @@
     function jFromFE(feCell, i) { return feCell + "/100*ABS(D" + (rFirst + i) + ")/$S$6*1000"; }
     xg.forEach(function (p) {
       put("A" + row, prodDisplay(p)); put("B" + row, "Online GC (gas)"); put("C" + row, p.formula || ""); put("D" + row, p.n);
-      var fes = [];
+      var fes = [], feRowOfX = [];
       D.forEach(function (o, i) {
         var c = 4 + 3 * i, pc = colL(c) + row, fc = colL(c + 1) + row, jc = colL(c + 2) + row, src = rFirst + i;
         var ppm = pnum(o.v.ppm[p.id]), res = L.results[o.i], x = res.per[p.id];
         if (isFinite(ppm)) put(pc, ppm);
         put(fc, F('IF(OR(' + pc + '="",D' + src + '="",D' + src + '=0),"",$D' + row + "*$S$5*(" + pc + "/10^6)*($S$2*($U$5*1E-6/60)/($U$2*$W$2))/ABS(D" + src + ")*100)", x ? x.fe : NaN));
         put(jc, F('IF(' + fc + '="","",' + jFromFE(fc, i) + ")", x ? x.j : NaN));
-        fes.push(fc);
+        fes.push(fc); feRowOfX.push(rFe0 + i);
       });
       if (D.length) {
-        var vals = D.map(function (o) { var x = L.results[o.i].per[p.id]; return x ? x.fe : NaN; }).filter(isFinite);
-        put(colL(colMean) + row, F('IF(COUNT(' + fes[0] + ":" + fes[fes.length - 1] + ')=0,"",AVERAGE(' + fes[0] + ":" + fes[fes.length - 1] + "))", vals.length ? mstat(vals).m : NaN));
+        var vals = D.filter(function (o) { return avgWindow(L.order).inc[o.i]; }).map(function (o) { var x = L.results[o.i].per[p.id]; return x ? x.fe : NaN; }).filter(isFinite);
+        var num = fes.map(function (fc, i) { return "$AE$" + feRowOfX[i] + "*ISNUMBER(" + fc + ")*N(" + fc + ")"; }).join("+");
+        var den = fes.map(function (fc, i) { return "$AE$" + feRowOfX[i] + "*ISNUMBER(" + fc + ")"; }).join("+");
+        put(colL(colMean) + row, F('IF((' + den + ")=0,\"\",(" + num + ")/(" + den + "))", vals.length ? mstat(vals).m : NaN));
       }
       gasRows.push(row); xRow[p.id] = { gas: true, row: row }; row++;
     });
@@ -1877,7 +1981,8 @@
       });
     }
     ref.rows.extra = { title: x0, first: h2 + 1, last: row - 1, map: xRow, colMean: colL(colMean), nInj: D.length };
-    ws["!ref"] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(maxR, row), c: Math.max(maxC, 58, colMean + 1) } });
+    writeAvgBlock(row + 2);
+    ws["!ref"] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(maxR, row), c: Math.max(maxC, 64, colMean + 1) } });
     return ref;
   }
   GC.buildRefSheet = buildRefSheet; GC.prodFromPreset = prodFromPreset;
@@ -2318,8 +2423,10 @@
   function renderIRTable() {
     var tbl = $("gc-ir-table"); if (!tbl) return;
     var c = cond(), rows = "", er = [], rr = [];
+    var Wir = avgWindow(sortedInj());
     S.inj.forEach(function (inj, k) {
       var rc = rowCur(inj, c), ir = computeIRRow(inj, rc);
+      if (!Wir.inc[k]) return;
       if (isFinite(ir.E_corr)) er.push(ir.E_corr);
       if (isFinite(ir.E_RHE)) rr.push(ir.E_RHE);
       rows += "<tr><td>" + esc(fmtT(inj.t)) + "</td><td>" + sig(ir.E_applied, 4) + "</td><td>" + sig(ir.I_mA, 4) + "</td><td>" + (ir.ci ? "0 (CI)" : sig(ir.Ru_unc, 4)) + "</td><td>" + sig(ir.E_corr, 4) + "</td><td>" + (isFinite(ir.E_RHE) ? sig(ir.E_RHE, 4) : "—") + "</td></tr>";
@@ -2546,7 +2653,7 @@
     var se = $("gc-show-empty");
     if (se) { se.checked = !!S.showEmpty; se.addEventListener("change", function (e) { S.showEmpty = e.target.checked; update(); }); }
     $("gc-reset").addEventListener("click", function () { if (confirm("Clear all GC inputs?")) { S = defaults(); full(); } });
-    initUserCompounds();
+    initUserCompounds(); bindAvgControl();
     full();
     if (getUiMode() === "guided") setWizStep(1);
     var wm = typeof location !== "undefined" && location.hash.match(/(?:^#|[?&,])wiz[=:](\d+)/);
@@ -2647,6 +2754,25 @@
     root.addEventListener("storage", function (e) { if (e.key === UC.KEY) ucAfterChange(); });
     renderUserCompounds();
   }
+  function bindAvgControl() {
+    var f = $("gc-avg-from"), t = $("gc-avg-to"), rb = $("gc-avg-reset"), tbl = $("gc-table");
+    function chg() {
+      if (f) S.avgFrom = f.value.trim();
+      if (t) S.avgTo = t.value.trim();
+      update();
+    }
+    if (f) { f.addEventListener("input", chg); f.addEventListener("change", function () { f.value = S.avgFrom; update(); }); }
+    if (t) { t.addEventListener("input", chg); t.addEventListener("change", function () { t.value = S.avgTo; update(); }); }
+    if (rb) rb.addEventListener("click", function () { S.avgFrom = "2"; S.avgTo = "4"; S.avgTicks = {}; if (f) f.value = "2"; if (t) t.value = "4"; update(); });
+    if (tbl) tbl.addEventListener("change", function (e) {
+      var cb = e.target.closest("[data-avg-tick]"); if (!cb) return;
+      var i = cb.getAttribute("data-avg-tick"), W = avgWindow(sortedInj()), no = W.num[i];
+      var base = no >= W.from && no <= W.effTo;
+      if (!S.avgTicks) S.avgTicks = {};
+      if (cb.checked === base) delete S.avgTicks[String(i)]; else S.avgTicks[String(i)] = cb.checked;
+      update();
+    });
+  }
   GC.load = function (state) { S = JSON.parse(JSON.stringify(state)); full(); };
   GC.getState = function () { return JSON.parse(JSON.stringify(S)); };
   GC.reset = function () { S = defaults(); full(); };
@@ -2654,7 +2780,7 @@
   /* Compact results snapshot for history cards */
   GC.snapshot = function () {
     var L = GC._last || {}, res = L.results || [], order = L.order || [];
-    var D = order.filter(function (o) { return res[o.i] && res[o.i].any; });
+    var D = avgData(order, res);
     var tot = D.map(function (o) { return res[o.i].total; });
     var per = {};
     S.products.forEach(function (p) {

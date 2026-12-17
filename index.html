@@ -359,6 +359,14 @@
             </div>
           </header>
           <label class="gc-empty-toggle"><input type="checkbox" id="gc-show-empty"> Show empty products</label>
+          <div class="gc-avgwin" id="gc-avgwin">
+            <div class="gc-avgwin__row"><span class="gc-avgwin__lab">Average injections from</span>
+              <input class="input gc-avgwin__in" id="gc-avg-from" type="text" inputmode="numeric" pattern="[0-9]*" aria-label="Average injections from">
+              <span class="gc-avgwin__lab">to</span>
+              <input class="input gc-avgwin__in" id="gc-avg-to" type="text" inputmode="numeric" pattern="[0-9]*" aria-label="Average injections to">
+              <button type="button" class="btn btn--secondary gc-avgwin__reset" id="gc-avg-reset">Default 2–4</button></div>
+            <p class="gc-hint" id="gc-avg-note"></p>
+          </div>
           <div class="gc-table-wrap"><table class="gc-table" id="gc-table"></table></div>
           <div class="gc-class" id="gc-class"></div>
           <div class="gc-class gc-asf" id="gc-asf"></div>
@@ -965,6 +973,7 @@
   <script src="./vendor/exceljs.min.js" defer></script>
   <script src="./user-compounds.js" defer></script>
   <script src="./app.js" defer></script>
+  <script src="./autosave.js" defer></script>
   <script src="./history.js" defer></script>
 </body>
 </html>

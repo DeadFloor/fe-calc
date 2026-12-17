@@ -76,6 +76,7 @@ async def run(browser, w, h):
     for x in st["products"]:
         if x.get("name") == "custom" and True: vals[x["id"]] = "10"
     for i in range(4):
+        await pg.evaluate("k => { const t = document.querySelector('[data-inj-tab=\"' + k + '\"]'); if (t) t.click(); }", i)
         await pg.evaluate(SETV, [f'input[data-ik="{i}"][data-f="j"]', "100"])
         for pid, v in vals.items():
             await pg.evaluate(SETV, [f'input[data-ik="{i}"][data-pid="{pid}"]', v])

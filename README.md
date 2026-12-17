@@ -34,6 +34,13 @@ xdg-open /workspace/fe-calculator-suite/index.html
   - Excel: `ASF_hydrocarbons` and `ASF_oxygenates` sheets, live `SUMIFS` / `SLOPE` / `INTERCEPT` / `EXP` / `RSQ`; blank ln cells for N_n = 0 so the fit ignores them. Plot column A (n) vs column E (ln(W_n/n)).
 - **Tests:** `node test-v180.js`; `python3 e2e-v180.py [base_url]` (360×740 and 390×844).
 
+## v1.9.0 — averaging window 2–4 (main calculator) and auto-save
+
+- **Averaging window (main calculator only):** default average = injections 2–4. "Average injections from [2] to [4]" inputs above the results table, plus an "In average" tick per injection (default: only 2–4 ticked). The mean ± SD column, average chart, partial current densities, mean potential, class breakdown, ASF α, history snapshot and Excel averages use this window. With fewer injections, the window uses what is available from #2 onward and says so. Runs saved by earlier versions get the default 2–4 (they had no window or ticks).
+- **Excel:** window bounds are visible cells BH3 (from) and BJ3 (to) on the run sheet; columns AC–AE of the FE table hold Inj #, manual include (1/0) and a live "In average" flag. Averages are `AVERAGEIFS(...; AE = 1)` wrapped in `IFERROR(..., "")`, so an empty average (e.g. no potentials) is blank instead of `#DIV/0!`.
+- **Auto-save (both pages):** after the current run has been saved as a new entry (or a saved entry was opened), that entry is overwritten every 60 s if the inputs changed, and once more when the page is hidden. The "Auto-save every minute" toggle (default ON) sits under the save controls with a status such as "Auto-saved 14:05 SGT". Before the first save the toggle is disabled: "Save as a new entry to turn on auto-save". Opt-out is remembered per entry. Auto-save never creates entries and never writes to a different entry. The link to the entry survives a reload. Existing history records are not modified by the upgrade.
+- **Tests:** `node test-v190.js`; `python3 e2e-v181.py [base_url]`; `python3 e2e-v190.py [base_url]`.
+
 ## Features
 
 1. **Faradaic Efficiency (FE)**
