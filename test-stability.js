@@ -321,7 +321,7 @@ var vw = plan12(); vw.sampCh = "we"; vw.liqH = "0.5"; vw.swaps = vh.swaps; ok(S.
 var d48 = S.defaults(); d48.runH = "48"; ok(S.buildSchedule(d48).ok, "48 h accepted"); d48.runH = "49"; ok(!S.buildSchedule(d48).ok, "49 h rejected"); d48.runH = "0.5"; ok(!S.buildSchedule(d48).ok, "0.5 h rejected");
 var d1 = plan12(); d1.runH = "1"; d1.liqH = "0.25"; d1.final.planned = "2026-11-23T11:00:00"; d1.swaps = S.autoSwaps(d1).map(function (x) { return { planned: x }; }); var s1 = S.buildSchedule(d1);
 ok(s1.ok && s1.injections.length === 3 && s1.nBlocks === 1, "1 h run: 3 injections, 1 block");
-/* re-plan of Steve's run in progress: 1.6.x autosave (24 h / 2 h) with logged data */
+/* re-plan of a run in progress: 1.6.x autosave (24 h / 2 h) with logged data */
 var live = d161(); live.I_mA = "50"; live.pH = "6.8";
 for (var q4 = 1; q4 <= 8; q4++) live.inj[q4] = { E: String(-1.85 - q4 * 0.001), ppm: { H2: String(3000 + q4), CO: "2000", C2H4: "900" } };
 live.inj[3].ex = true;

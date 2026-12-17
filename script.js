@@ -621,7 +621,7 @@
 (function (root) {
   "use strict";
   var R = 8.314462618, F = 96485.33212;
-  /* Product catalog from Steve's analysis workbook (Ne = 4·C + H − 2·O; AJ38=4, AJ39=1, AJ40=−2).
+  /* Product catalog from the analysis workbook (Ne = 4·C + H − 2·O; AJ38=4, AJ39=1, AJ40=−2).
      phase: "gas" (GC ppm) | "liquid" (HPLC/HSGC μM). detector noted for legend/UI. */
   var PRESETS = {
     /* name = chemical name (IUPAC/common); label = unicode formula for "Name (formula)" display */
@@ -685,7 +685,7 @@
   function molarFlow(flow_mL_min, T, P) { return P * (flow_mL_min * 1e-6 / 60) / (R * T); }
   function fe(ppm, n, ndotGas, I_A) { return n * F * (ppm * 1e-6) * ndotGas / I_A * 100; }
   /* Liquid FE from sheet: Q_i = (c_μM/10^6)·(V_mL/10^3)·Ne·F ; FE = (Q_WE + Q_CE)/Q_total·100.
-     Matches rows 28–30 of Steve's workbook. */
+     Matches rows 28–30 of the analysis workbook. */
   function feLiquid(c_we_uM, c_ce_uM, Vw_mL, Vc_mL, n, Q_C) {
     var qw = (c_we_uM / 1e6) * (Vw_mL / 1e3) * n * F;
     var qc = (c_ce_uM / 1e6) * (Vc_mL / 1e3) * n * F;
@@ -1479,7 +1479,7 @@
     if (GC._nodl) return;
     dl(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }), EXPORT_TEMPLATE.fileStem + "_" + stamp() + ".csv");
   }
-  /* ===== Reference-layout sheet (mirrors Steve's analysis workbook, sheet "22 N2 FNi BARE CP-10mA") =====
+  /* ===== Reference-layout sheet (mirrors the analysis workbook, sheet "22 N2 FNi BARE CP-10mA") =====
      Same cell positions/labels/sections/product order; live Excel formulas where the reference uses formulas.
      Rows shift down by (N−4) when there are more than 4 injections. Custom products → flat sheet only. */
   var REF_GAS = ["CH4","C2H6","C2H4","C3H8","C3H6","iC4H10","nC4H10","t2C4H8","1C4H8","iC4H8","c2C4H8","iC5H12","nC5H12","C4H6","t2C5H10","2Me2C4","1C5H10","c2C5H10","C6H14","1C6H12","c2C6H12","t2C6H12","CO","H2"];

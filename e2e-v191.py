@@ -275,9 +275,9 @@ def check_main_xlsx(fn, tag, cp):
     avg = wv['B22'].value
     expA = sum(expR[1:4]) / 3
     check(close(avg, expA, 1e-6), tag + ': average E_RHE over injections 2-4 = %s (expected %.5f)' % (avg, expA))
-    check(str(wf['K5'].value).startswith('=AVERAGE(BQ'), tag + ': K5 live average (%s)' % wf['K5'].value)
+    check(str(wf['K5'].value).startswith('=IFERROR(AVERAGEIFS(BQ'), tag + ': K5 live AVERAGEIFS on the window flags (%s)' % wf['K5'].value)
     if cp:
-        expK = sum(e + 0.197 + 0.0591 * 6.8 for e in expE) / 4
+        expK = sum(e + 0.197 + 0.0591 * 6.8 for e in expE[1:4]) / 3  # v1.9.2: K5 follows the 2-4 window
     else:
         expK = E_RHE(-0.9)
     check(close(wv['K5'].value, expK, 1e-6), tag + ': K5 = %s (expected %.5f)' % (wv['K5'].value, expK))

@@ -95,7 +95,7 @@ async def run(b, w, h):
     await pg.evaluate('navigator.serviceWorker.ready'); await pg.reload(wait_until='networkidle')
     await ctx.set_offline(True)
     await pg.reload(wait_until='load')
-    check(await pg.evaluate("typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''") == '1.9.0', tag + ' offline reload shows 1.9.0')
+    check(await pg.evaluate("typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''") and __import__('re').match(r'^1\.9\.\d+$', await pg.evaluate("typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''")), tag + ' offline reload shows 1.9.x')
     await ctx.set_offline(False)
     check(not errs, tag + ' no console errors %s' % errs[:3])
     await ctx.close()

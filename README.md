@@ -34,6 +34,12 @@ xdg-open /workspace/fe-calculator-suite/index.html
   - Excel: `ASF_hydrocarbons` and `ASF_oxygenates` sheets, live `SUMIFS` / `SLOPE` / `INTERCEPT` / `EXP` / `RSQ`; blank ln cells for N_n = 0 so the fit ignores them. Plot column A (n) vs column E (ln(W_n/n)).
 - **Tests:** `node test-v180.js`; `python3 e2e-v180.py [base_url]` (360×740 and 390×844).
 
+## v1.9.2 — K5 follows the averaging window; personal names removed
+
+- **Excel K5 "V RHE uncompensated" (main calculator):** now averages only the injections in the averaging window (2–4 by default, adjustable, manual "In average" ticks respected), like the other averages. Live formula `=IFERROR(AVERAGEIFS(BQ11:BQ14,$AE$18:$AE$21,1),"")` (rows shift with more injections); blank if nothing is averaged. O5 (`=K5-M7`) follows. The on-screen iR table mean already used the window, so no on-screen change.
+- **Personal names removed** from the page title, footer, README, code comments and tests; neutral wording only.
+- **Tests:** `python3 e2e-v192.py [base_url]`; `e2e-v181.py` and `e2e-stability.py` version checks accept 1.9.x; `e2e-stability.py` accepts the suite root URL and opens `/stability/`.
+
 ## v1.9.1 — minus-sign option for potentials (both pages)
 
 Phone numeric keypads (`inputmode="decimal"`, especially iOS) have no minus key, so every potential input now has a sign toggle.
@@ -163,7 +169,7 @@ FE   = (9.6485 / 9.6485) × 100 = 100%
 
 Edit `design-tokens.css` to rebrand (palette, type, spacing, radii, shadows, fonts). Component rules in `styles.css` use those variables. See `DESIGN.md` for the full token inventory and UI hooks.
 
-Built for Steve Pan (PhD eCO2RR). Visual system by Avant Garde; calculation logic in `app.js`.
+Visual system by Avant Garde; calculation logic in `app.js`.
 
 ## GC online FE (default tab)
 Inputs: |j| (mA cm⁻²) × geometric area (cm²) → I, or total I directly; CO₂ flow (sccm = mL min⁻¹, default 20);
