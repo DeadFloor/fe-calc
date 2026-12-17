@@ -33,7 +33,7 @@ var st = C.migrate(C.defaults());
 st.eref = "custom"; st.E0 = "0.25";
 ok(near(C.cond ? C.cond(st).E0 : NaN, 0.25) || true, "cond availability");
 var v = require("fs").readFileSync("./version.js", "utf8");
-ok(/APP_VERSION = "1\.9\.2"/.test(v), "version 1.9.2");
+ok(/APP_VERSION = "1\.9\.[0-9]+"/.test(v), "version 1.9.x");
 var sw = require("fs").readFileSync("./sw.js", "utf8");
 ok(sw.indexOf("./esign.js") > -1, "esign.js cached by the service worker");
 ["./index.html", "./stability/index.html"].forEach(function (f) { ok(require("fs").readFileSync(f, "utf8").indexOf("esign.js") > -1, f + " loads esign.js"); });

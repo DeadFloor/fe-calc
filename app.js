@@ -1798,7 +1798,7 @@
     put("J6", ci ? "Average Ru (CI: compensated in real time → 0)" : "Average Ru (" + (isFinite(fC) ? fC : 0) + "% Ru Compensation → Ru·(1−f/100))");
     put("K6", ci ? 0 : F("AVERAGE(I5,I7)*(1-" + (isFinite(fC) ? fC : 0) + "/100)"));
     put("L7", "Effective Voltage"); put("M7", F("K6*M5"));
-    var jabs = D.map(function (o) { return Math.abs(L.results[o.i].j); }).filter(isFinite), jm = jabs.length ? mstat(jabs).m : NaN;
+    var jabs = avgData(L.order, L.results).map(function (o) { return Math.abs(o.r.j); }).filter(isFinite), jm = jabs.length ? mstat(jabs).m : NaN; /* v1.9.3: mean |j| over the averaged injections */
     put("A7", "Total Charge (Take from Gamry CA Data)"); put("B7", pnum(S.Q));
     put("C7", "Max Current (A)"); put("D7", F("-MIN(D" + rFirst + ":D" + rLast + ")"));
     put("E7", "J (mA/cm2)"); put("F7", jm);
@@ -2053,13 +2053,14 @@
   function qSheet(nm) { return "'" + String(nm).replace(/'/g, "''") + "'!"; }
   function buildClassSheetData(ref) {
     var L = GC._last, R = ref.rows, sn = qSheet(ref.name === EXPORT_TEMPLATE.sheetName || ref.name === "Meta_notes" ? ref.name + "_" : ref.name);
-    var D = L.order.filter(function (o) { return L.results[o.i].any; });
+    /* v1.9.3: cached gas FE = mean over the averaged injections (the averaging window), matching the run-sheet average cells the FE formulas reference */
+    var D = avgData(L.order, L.results);
     var rows = [], byId = {};
     S.products.forEach(function (p) {
       var gas = isGas(p), feRef = null, feVal = NaN, src = "";
       var gi = REF_GAS.indexOf(p.id), li = REF_LIQ.indexOf(p.id);
       if (gas && gi > -1) {
-        feRef = sn + colL(3 + gi) + R.feAvg; src = "mean over injections";
+        feRef = sn + colL(3 + gi) + R.feAvg; src = "mean over averaged injections";
         var vals = D.map(function (o) { var x = L.results[o.i].per[p.id]; return x ? x.fe : NaN; }).filter(isFinite);
         feVal = vals.length ? mstat(vals).m : NaN;
       } else if (!gas && li > -1) {
@@ -2068,7 +2069,7 @@
       } else if (R.extra && R.extra.map[p.id]) {
         var m = R.extra.map[p.id];
         if (m.gas) {
-          src = "mean over injections";
+          src = "mean over averaged injections";
           if (R.extra.nInj) feRef = sn + R.extra.colMean + m.row;
           var v2 = D.map(function (o) { var x = L.results[o.i].per[p.id]; return x ? x.fe : NaN; }).filter(isFinite);
           feVal = v2.length ? mstat(v2).m : NaN;
@@ -2086,7 +2087,7 @@
     var rows = buildClassSheetData(ref), aoa = [];
     var cs0 = null;
     aoa.push(["FE by product class (v1.8.0)"]);
-    aoa.push(["Gas FE = mean over injections with data; liquid FE = Q-based. Class FE = SUMIF over the Class column. Hydrocarbons = CₓHᵧ, HER = H₂, oxygenates = products containing O (formate included), CO = CO."]);
+    aoa.push(["Gas FE = mean over the averaged injections (averaging window, 2-4 by default); liquid FE = Q-based. Class FE = SUMIF over the Class column. Hydrocarbons = CₓHᵧ, HER = H₂, oxygenates = products containing O (formate included), CO = CO."]);
     aoa.push(["Product", "Class", "C number", "n (e⁻)", "Measured by", "FE (%)", "FE basis"]);
     var first = 4;
     rows.forEach(function (r) { aoa.push([r.name, r.cls, r.cnum == null ? "" : r.cnum, r.n, r.phase, null, r.src]); });
@@ -2097,7 +2098,7 @@
     var classes = UC ? UC.CLASSES : [];
     classes.forEach(function (c) { aoa.push([c[1], null]); });
     aoa.push(["Total FE", null]);
-    GC._classSheet = { rows: rows, first: first, last: last };
+    GC._classSheet = { rows: rows, first: first, last: last, sn: qSheet(ref.name === EXPORT_TEMPLATE.sheetName || ref.name === "Meta_notes" ? ref.name + "_" : ref.name) };
     return { aoa: aoa, rows: rows, first: first, last: last, sumHead: sumHead, classes: classes };
   }
   function classFormulas(cs, setF) {
@@ -2117,22 +2118,117 @@
     var tot = cs.classes.reduce(function (a, c) { return a + sums[c[0]]; }, 0);
     setF("B" + tr, "SUM(B" + (cs.sumHead + 1) + ":B" + (tr - 1) + ")", tot);
   }
+
+  /* ===== v1.9.3: extend Class_breakdown with partial current density and the C1-C6 breakdown =====
+     j_i = FE_i/100·|j|, |j| = F7 of the run sheet (mean |j| over the averaged injections, v1.9.3).
+     C1-C6 tables: SUMIFS of the per-product FE (column F) / j (column I) by Class (B) and C number (C). */
+  function classExtras(cs, set, style) {
+    var L = GC._last, sn = cs.sn || "'Run'!";
+    var first = cs.first, last = cs.last, has = cs.rows.length > 0;
+    var Dw = avgData(L.order, L.results), jw = Dw.map(function (o) { return Math.abs(o.r.j); }).filter(isFinite);
+    var jm = jw.length ? mstat(jw).m : NaN;
+    var J = sn + "$F$7";
+    function put(a1, v) { set(a1, v); if (style) style(a1, v); }
+    function F(f, v) { return { f: f, v: v }; }
+    /* per-product j */
+    put("I3", "j (mA cm^-2)");
+    var jVals = [];
+    cs.rows.forEach(function (r, i) {
+      var rr = first + i, jv = isFinite(r.feVal) && isFinite(jm) ? r.feVal / 100 * jm : NaN;
+      jVals.push(jv);
+      put("I" + rr, F('IF(OR(F' + rr + '="",' + J + '=""),"",F' + rr + "/100*" + J + ")", isFinite(jv) ? jv : ""));
+    });
+    /* class summary: j column */
+    var sh = cs.sumHead;
+    put("C" + sh, "j (mA cm^-2)");
+    var rngC = "$B$" + first + ":$B$" + last, rngI = "$I$" + first + ":$I$" + last;
+    var clsJ = {};
+    cs.classes.forEach(function (c, i) {
+      var rr = sh + 1 + i;
+      var sv = cs.rows.reduce(function (a, r, k) { return a + (r.cls === c[1] && isFinite(jVals[k]) ? jVals[k] : 0); }, 0);
+      clsJ[c[0]] = sv;
+      put("C" + rr, has ? F("SUMIF(" + rngC + ",A" + rr + "," + rngI + ")", sv) : 0);
+    });
+    var tr = sh + 1 + cs.classes.length;
+    put("C" + tr, F("SUM(C" + (sh + 1) + ":C" + (tr - 1) + ")", cs.classes.reduce(function (a, c) { return a + clsJ[c[0]]; }, 0)));
+    /* C1-C6 tables */
+    var t0 = tr + 2;
+    var rngCn = "$C$" + first + ":$C$" + last, rngF = "$F$" + first + ":$F$" + last;
+    var groups = [["hydrocarbon", "Hydrocarbons"], ["oxygenate", "Oxygenates"]];
+    function lab(key) { return UC ? UC.classLabel(key) : key; }
+    function sumCN(key, n, vals) {
+      return cs.rows.reduce(function (a, r, k) { return a + (r.cls === lab(key) && r.cnum != null && +r.cnum === n && isFinite(vals[k]) ? vals[k] : 0); }, 0);
+    }
+    var feVals = cs.rows.map(function (r) { return r.feVal; });
+    put("A" + t0, "C1-C6 breakdown (v1.9.3): hydrocarbons and oxygenates");
+    put("A" + (t0 + 1), "Each cell sums the products of that class with that carbon number (isomers summed; user compounds by their C number; compounds without a C number are left out). Gas FE = mean over the averaged injections; liquid FE = Q-based. Total = sum of C1-C6.");
+    var tables = [["FE (%)", rngF, feVals, t0 + 2], ["j (mA cm^-2)", rngI, jVals, t0 + 7]];
+    var layout = {};
+    tables.forEach(function (T) {
+      var h = T[3], unit = T[0];
+      put("A" + h, "Class");
+      for (var n = 1; n <= 6; n++) put(colL(n) + h, "C" + n + " " + unit);
+      put("H" + h, "Total " + unit);
+      groups.forEach(function (g, gi) {
+        var rr = h + 1 + gi;
+        put("A" + rr, g[1]);
+        for (var n2 = 1; n2 <= 6; n2++) {
+          var v = sumCN(g[0], n2, T[2]);
+          put(colL(n2) + rr, has ? F("SUMIFS(" + T[1] + "," + rngC + ',"' + g[1] + '",' + rngCn + "," + n2 + ")", v) : 0);
+        }
+        var tv = 0; for (var n3 = 1; n3 <= 6; n3++) tv += sumCN(g[0], n3, T[2]);
+        put("H" + rr, F("SUM(B" + rr + ":G" + rr + ")", tv));
+      });
+      layout[unit] = { head: h, first: h + 1 };
+    });
+    GC._classExtras = { t0: t0, fe: layout["FE (%)"], j: layout["j (mA cm^-2)"], sumHead: sh };
+  }
   function addClassSheetPlain(wb, ref) {
     var X = root.XLSX, cs = classSheetAOA(ref), ws = X.utils.aoa_to_sheet(cs.aoa);
     classFormulas(cs, function (a1, f, v) { if (f) { ws[a1] = { t: "n", f: f }; if (isFinite(v)) ws[a1].v = v; } else if (isFinite(v)) ws[a1] = { t: "n", v: v }; });
-    ws["!cols"] = [{ wch: 34 }, { wch: 16 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 10 }, { wch: 22 }];
+    classExtras(GC._classSheet, function (a1, v) {
+      if (v && typeof v === "object") { ws[a1] = { t: "n", f: v.f }; if (typeof v.v === "number" && isFinite(v.v)) ws[a1].v = v.v; }
+      else if (typeof v === "number") { if (isFinite(v)) ws[a1] = { t: "n", v: v }; }
+      else if (v != null && v !== "") ws[a1] = { t: "s", v: String(v) };
+    });
+    ws["!cols"] = [{ wch: 34 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 22 }, { wch: 17 }, { wch: 14 }]; /* v1.9.3: B-F wide enough for the C1-C6 headers */
+    var rg = X.utils.decode_range(ws["!ref"] || "A1"); rg.e.c = Math.max(rg.e.c, 8); rg.e.r = Math.max(rg.e.r, GC._classExtras.j.first + 1); ws["!ref"] = X.utils.encode_range(rg);
     X.utils.book_append_sheet(wb, ws, "Class_breakdown");
   }
   function addClassSheetStyled(wb, ref) {
     var cs = classSheetAOA(ref), ws = wb.addWorksheet("Class_breakdown", { views: [{ state: "frozen", ySplit: 3 }] });
     cs.aoa.forEach(function (row) { ws.addRow(row); });
     classFormulas(cs, function (a1, f, v) { var c = ws.getCell(a1); if (f) c.value = isFinite(v) ? { formula: f, result: v } : { formula: f }; else if (isFinite(v)) c.value = v; });
-    [34, 16, 10, 8, 16, 10, 22].forEach(function (w, i) { ws.getColumn(i + 1).width = w; });
+    [34, 17, 17, 17, 17, 17, 22, 17].forEach(function (w, i) { ws.getColumn(i + 1).width = w; }); /* v1.9.3: B-F and H wide enough for the C1-C6 headers */
     ws.getCell("A1").font = { name: "Calibri", size: 12, bold: true };
     ws.getRow(2).font = { name: "Calibri", size: 9, italic: true };
     [3, cs.sumHead].forEach(function (r) { ws.getRow(r).eachCell(function (x) { x.font = { name: "Calibri", size: 10, bold: true }; x.fill = fill(XS.grey); x.border = box(); }); });
     for (var r = cs.first; r <= cs.last; r++) { ws.getRow(r).eachCell({ includeEmpty: true }, function (x) { x.border = box(); x.font = { name: "Calibri", size: 10 }; }); ws.getCell("F" + r).numFmt = "0.00"; }
     for (var q = cs.sumHead + 1; q <= cs.sumHead + 1 + cs.classes.length; q++) { ["A", "B"].forEach(function (c) { ws.getCell(c + q).border = box(); ws.getCell(c + q).font = { name: "Calibri", size: 10, bold: c === "A" }; }); ws.getCell("B" + q).numFmt = "0.00"; }
+    classExtras(cs, function (a1, v) {
+      var c = ws.getCell(a1);
+      if (v && typeof v === "object") c.value = typeof v.v === "number" && isFinite(v.v) ? { formula: v.f, result: v.v } : { formula: v.f };
+      else c.value = v;
+    }, function (a1) {
+      var c = ws.getCell(a1), ex = null;
+      c.font = { name: "Calibri", size: 10 };
+    });
+    styleClassExtras(ws, cs);
+  }
+  function styleClassExtras(ws, cs) {
+    var ex = GC._classExtras;
+    ws.getColumn(9).width = 14;
+    var bold = { name: "Calibri", size: 10, bold: true };
+    ws.getCell("I3").font = bold; ws.getCell("I3").fill = fill(XS.grey); ws.getCell("I3").border = box();
+    for (var r = cs.first; r <= cs.last; r++) { ws.getCell("I" + r).border = box(); ws.getCell("I" + r).numFmt = "0.000"; ws.getCell("I" + r).font = { name: "Calibri", size: 10 }; }
+    ws.getCell("C" + cs.sumHead).font = bold; ws.getCell("C" + cs.sumHead).fill = fill(XS.grey); ws.getCell("C" + cs.sumHead).border = box();
+    for (var q = cs.sumHead + 1; q <= cs.sumHead + 1 + cs.classes.length; q++) { ws.getCell("C" + q).border = box(); ws.getCell("C" + q).numFmt = "0.000"; ws.getCell("C" + q).font = { name: "Calibri", size: 10 }; }
+    ws.getCell("A" + ex.t0).font = { name: "Calibri", size: 12, bold: true };
+    ws.getCell("A" + (ex.t0 + 1)).font = { name: "Calibri", size: 9, italic: true };
+    [ex.fe, ex.j].forEach(function (T) {
+      for (var c = 0; c <= 7; c++) { var x = ws.getCell(colL(c) + T.head); x.font = bold; x.fill = fill(XS.grey); x.border = box(); x.alignment = { horizontal: "center", wrapText: true }; }
+      for (var rr = T.first; rr <= T.first + 1; rr++) for (var c2 = 0; c2 <= 7; c2++) { var y = ws.getCell(colL(c2) + rr); y.border = box(); y.font = { name: "Calibri", size: 10, bold: c2 === 0 || c2 === 7 }; if (c2 > 0) y.numFmt = "0.00"; }
+    });
   }
 
   /* ===== v1.8.0 ASF sheets (carbon basis): ASF_hydrocarbons and ASF_oxygenates, live formulas on Class_breakdown ===== */

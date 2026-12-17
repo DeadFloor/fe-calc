@@ -40,7 +40,7 @@ async def run(b, w, h):
     await pg.goto(BASE + '/', wait_until='networkidle')
     await pg.evaluate("localStorage.clear()"); await pg.reload(wait_until='networkidle')
     await pg.evaluate("() => { const e = document.querySelector('[data-v=\"expert\"]'); if (e) e.click(); }")
-    check(await pg.evaluate("APP_VERSION") == '1.9.2', tag + ': version 1.9.2')
+    check(await pg.evaluate("APP_VERSION") in ('1.9.2', '1.9.3'), tag + ': version 1.9.2 or later 1.9.x')
     await pg.evaluate("document.querySelector('#gc-tech [data-v=\"CP\"]').click()")
     await pg.click('#gc-eneg')
     await pg.evaluate(SET, ['#gc-pH', '6.8'])

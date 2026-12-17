@@ -34,6 +34,15 @@ xdg-open /workspace/fe-calculator-suite/index.html
   - Excel: `ASF_hydrocarbons` and `ASF_oxygenates` sheets, live `SUMIFS` / `SLOPE` / `INTERCEPT` / `EXP` / `RSQ`; blank ln cells for N_n = 0 so the fit ignores them. Plot column A (n) vs column E (ln(W_n/n)).
 - **Tests:** `node test-v180.js`; `python3 e2e-v180.py [base_url]` (360×740 and 390×844).
 
+## v1.9.3 — Excel export: class breakdown with partial current density and C1–C6 tables
+
+- **Sheet `Class_breakdown` (main calculator export) extended, no new sheet.** Existing product rows (A–H) get column **I "j (mA cm^-2)"**: per-product partial current density `=IF(OR(F="",'Run'!$F$7=""),"",F/100*'Run'!$F$7)` (positive magnitude, existing convention).
+- **Class summary** (four main classes: Hydrocarbons, HER (H₂), Oxygenates, CO, plus Total) gets column **C "j (mA cm^-2)"** = `SUMIF` of column I over the Class column. HER = H₂, CO = CO, formate counts as an oxygenate (existing class rules).
+- **C1–C6 breakdown** below the summary, two tables with the same layout: header `Class | C1 … | C6 | Total` (units in the header), rows Hydrocarbons and Oxygenates. FE table cells `=SUMIFS(FE range, Class range, "Hydrocarbons"/"Oxygenates", C-number range, n)`; j table same with the j range. Total = `SUM` of C1–C6. Isomers are summed; user compounds are placed by their C number; compounds without a C number (and C numbers outside 1–6, e.g. C7) stay in the class total but not in the C1–C6 total, so a row total equals the class total only when every product of that class is C1–C6. Live formulas, no merged cells in the data blocks. Works in the styled (ExcelJS) and plain (SheetJS) exports.
+- **Averaging window:** the cached per-product gas FE on `Class_breakdown` (shown until the file recalculates) now uses the averaging window (2–4 by default), matching the run-sheet average cells the formulas reference. Run-sheet **F7 "J (mA/cm2)"** is now the mean |j| over the averaged injections, so partial j values that use F7 follow the window.
+- Stability export has its own `Class_breakdown` code and is unchanged.
+- **Tests:** `node test-v193.js`; `python3 e2e-v193.py [base_url]` (360×740 and 390×844, styled and plain exports, LibreOffice recalculation, offline reload).
+
 ## v1.9.2 — K5 follows the averaging window; personal names removed
 
 - **Excel K5 "V RHE uncompensated" (main calculator):** now averages only the injections in the averaging window (2–4 by default, adjustable, manual "In average" ticks respected), like the other averages. Live formula `=IFERROR(AVERAGEIFS(BQ11:BQ14,$AE$18:$AE$21,1),"")` (rows shift with more injections); blank if nothing is averaged. O5 (`=K5-M7`) follows. The on-screen iR table mean already used the window, so no on-screen change.
