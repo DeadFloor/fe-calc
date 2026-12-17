@@ -207,3 +207,6 @@ body:not(.st-mode-endsample).st-mode-sample .m-end-samp { display: none !importa
 .gc-asf th:first-child, .gc-asf td:first-child { text-align: left; }
 .asf-pick { min-width: 44px; min-height: 44px; border: 1px solid var(--color-border-strong, #b8c2cf); border-radius: 8px; background: #fff; font: inherit; }
 tr.asf-sel .asf-pick { background: #e8eef8; font-weight: 700; }
+
+/* v1.9.1: the per-injection sign button shows its state (+ positive / − negative); custom E° sign toggle */
+.st-esign__btn { font-size: 22px; }

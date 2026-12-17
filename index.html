@@ -130,8 +130,9 @@
               </div>
               <p class="field__help" id="gc-tech-help">CA: apply a fixed potential; measure current at each GC injection.</p>
             </div>
+            <div class="gc-wide esign-runwrap"><label class="esign-run"><input type="checkbox" id="gc-eneg"><span>Apply a minus sign to all potentials (type the magnitude; E = −|value|). Each field can override this.</span></label><p class="field__help esign-note" id="gc-esign-note"></p></div>
             <div class="gc-ca-only gc-wide gc-grid" style="padding:0">
-              <label class="field"><span class="field__label">Applied potential E (V) <button type="button" class="info-i" data-info="Setpoint potential from the potentiostat for CA. Enter the value as applied vs your chosen reference electrode." aria-label="About E">i</button></span><input class="input" inputmode="decimal" id="gc-Eset" placeholder="e.g. −1.00"><span class="field__help">Usually negative for CO₂R on the cathodic scale you report.</span></label>
+              <label class="field"><span class="field__label">Applied potential E (V) <button type="button" class="info-i" data-info="Setpoint potential from the potentiostat for CA. Enter the value as applied vs your chosen reference electrode." aria-label="About E">i</button></span><div class="esign"><button type="button" class="esign__btn" data-esign="set" aria-pressed="false" aria-label="Applied potential sign">+</button><input class="input" inputmode="decimal" id="gc-Eset" placeholder="e.g. −1.00"></div><span class="field__help">Usually negative for CO₂R on the cathodic scale you report.</span></label>
               <label class="field"><span class="field__label">Reference electrode <button type="button" class="info-i" data-info="Reference used when applying / logging E. Used later to convert E_corr to RHE with pH." aria-label="About reference">i</button></span>
                 <select class="input" id="gc-eref">
                   <option value="agcl_sat">Ag/AgCl sat. KCl (E° = 0.197 V vs SHE)</option>
@@ -142,7 +143,6 @@
                   <option value="custom">Custom E° vs SHE</option>
                 </select>
               </label>
-              <label class="field gc-e0-custom" hidden><span class="field__label">Custom E°_ref (V vs SHE)</span><input class="input" inputmode="decimal" id="gc-E0" value="0.197"></label>
             </div>
             <div class="gc-cp-only gc-wide gc-grid" style="padding:0" hidden>
               <div class="field gc-wide">
@@ -165,6 +165,7 @@
                 </select>
               </label>
             </div>
+              <label class="field gc-e0-custom" hidden><span class="field__label">Custom E°_ref (V vs SHE)</span><div class="esign"><button type="button" class="esign__btn" data-esign="e0" aria-pressed="false" aria-label="Custom E° sign">+</button><input class="input" inputmode="decimal" id="gc-E0" value="0.197"></div></label>
           </div>
         </article>
 
@@ -971,6 +972,7 @@
   <script src="./pwa.js" defer></script>
   <script src="./vendor/xlsx.full.min.js" defer></script>
   <script src="./vendor/exceljs.min.js" defer></script>
+  <script src="./esign.js" defer></script>
   <script src="./user-compounds.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./autosave.js" defer></script>

@@ -959,12 +959,30 @@
   }
   function resolveE0() {
     var key = S.eref || "agcl_sat", meta = EREF[key] || EREF.agcl_sat;
-    if (key === "custom") return { E0: pnum(S.E0), noPh: false, label: "Custom" };
+    if (key === "custom") return { E0: e0Signed(), noPh: false, label: "Custom" };
     return { E0: meta.E0, noPh: !!meta.noPh, label: meta.label };
   }
+  /* v1.9.1 minus sign on potentials (see esign.js). injEsrc: which stored value an injection's E comes from. */
+  var ES = root.ESign;
+  function injEsrc(inj) {
+    inj = inj || {};
+    if (S.technique === "CP") return { v: inj.E, ov: inj.Eneg, set: false };
+    if (isFinite(pnum(inj.E))) return { v: inj.E, ov: inj.Eneg, set: false };
+    return { v: S.Eset, ov: S.EsetNeg, set: true };
+  }
+  function injEnegOn(inj) { var q = injEsrc(inj); return ES.neg(q.v, q.ov, S.Eneg); }
+  function setEnegOn() { return ES.neg(S.Eset, S.EsetNeg, S.Eneg); }
+  function e0NegOn() { return ES.neg(S.E0, S.E0neg, false); }
+  function e0Signed() { return ES.signed(S.E0, S.E0neg, false); }
   function injEapplied(inj) {
-    if (S.technique === "CP") return isFinite(pnum(inj.E)) ? pnum(inj.E) : NaN;
-    return isFinite(pnum(inj.E)) ? pnum(inj.E) : pnum(S.Eset);
+    var q = injEsrc(inj);
+    return ES.signed(q.v, q.ov, S.Eneg);
+  }
+  function esignBtn(on, key, label) { return ES.btn(on, key, label); }
+  /* Flip one field. Turning OFF also removes a typed minus so the value really becomes positive. */
+  function flipField(obj, vk, fk, runNeg) {
+    var on = ES.neg(obj[vk], obj[fk], runNeg);
+    if (on) { obj[fk] = false; obj[vk] = ES.strip(obj[vk]); } else obj[fk] = true;
   }
   function computeIRRow(inj, rc) {
     var Eapp = injEapplied(inj), I_A = rc.I_A, Ru = pnum(S.Ru), f = pnum(S.fComp);
@@ -1341,8 +1359,9 @@
     var cur;
     if (S.technique === "CP") {
       var setLab = S.cpmode === "j" ? ("|j| set " + esc(S.jset || "—")) : ("|I| set " + esc(S.Iset || "—"));
-      cur = '<label class="gc-ppm-row gc-ppm-row--cur"><span class="gc-ppm-row__name">E (V vs ref)</span>' +
-        '<input class="input" inputmode="decimal" data-ik="' + k + '" data-f="E" value="' + esc(inj.E == null ? "" : inj.E) + '" placeholder="e.g. −1.00">' +
+      var negC = injEnegOn(inj);
+      cur = '<label class="gc-ppm-row gc-ppm-row--cur gc-ppm-row--esign"><span class="gc-ppm-row__name">E (V vs ref)</span>' +
+        '<div class="esign">' + esignBtn(negC, String(k), "Sign of E at injection " + (k + 1)) + '<input class="input" inputmode="decimal" data-ik="' + k + '" data-f="E" value="' + esc(inj.E == null ? "" : inj.E) + '" placeholder="' + (negC ? "e.g. 1.00" : "e.g. −1.00") + '"></div>' +
         '<span class="gc-cell__out" id="gc-c-' + k + '">' + setLab + "</span></label>";
     } else {
       cur = useJ
@@ -1659,7 +1678,8 @@
     var ci = S.irMode === "ci";
     return [
       ["technique", S.technique],
-      ["E_set (V)", S.Eset],
+      ["E_set (V)", S.technique === "CP" ? S.Eset : (isFinite(ES.signed(S.Eset, S.EsetNeg, S.Eneg)) ? ES.signed(S.Eset, S.EsetNeg, S.Eneg) : S.Eset)],
+      ["minus_sign_all_potentials (v1.9.1)", S.Eneg ? 1 : 0],
       ["I_set (mA)", S.Iset],
       ["j_set (mA cm^-2)", S.jset],
       ["current_entry", S.imode],
@@ -1732,6 +1752,10 @@
     function F(f, v) { return { f: f, v: v }; }
     function mg(a, b) { merges.push(X.utils.decode_range(a + ":" + b)); }
     function RR(r) { return r >= 24 ? r + 2 * off : r > 10 ? r + off : r; } /* rows below the GC block shift by off, below the FE block by 2·off */
+    var signRows = [];
+    function numLit(v) { return isFinite(v) ? String(+v.toPrecision(12)) : "0"; }
+    put("BN9", "Potential sign (v1.9.1)");
+    put("BN10", "Inj"); put("BO10", "E entered (V)"); put("BP10", "Minus sign applied (1/0)"); put("BQ10", "E uncomp. vs RHE (V)");
     var rFirst = 11, rLast = 10 + N, rAvgPpm = RR(15), rFeH1 = RR(16), rFeH2 = RR(17), rFe0 = RR(18), rFeAvg = rFe0 + N;
     var rLiqT = RR(24), rLiqH = RR(25), rWE = RR(26), rCE = RR(27), rQw = RR(28), rQc = RR(29), rLFE = RR(30);
     var rOv = RR(33), rOvH = RR(34), rOvFE = RR(35), rOvJ = RR(36), rFm = RR(37), rC = RR(38), rH = RR(39), rO = RR(40), rNe = RR(41);
@@ -1767,7 +1791,8 @@
     if (!ci) { put("I5", pnum(S.Ru)); put("I7", pnum(S.Ru)); }
     put("J5", "V RHE uncompensated");
     var eunc = irs.map(function (x) { return x.noPh ? x.E_applied : x.E_applied + x.E0 + x.slope * pnum(S.pH); }).filter(isFinite);
-    put("K5", eunc.length ? mstat(eunc).m : NaN);
+    var k5v = eunc.length ? mstat(eunc).m : NaN;
+    if (!eunc.length) put("K5", k5v); /* otherwise K5 is written after the rows as AVERAGE of BQ */
     put("L5", "Average Current (A)"); put("M5", F("AVERAGE(D" + rFirst + ":D" + rLast + ")"));
     put("N5", "Potential  vs RHE"); put("O5", F("K5-M7"));
     put("J6", ci ? "Average Ru (CI: compensated in real time → 0)" : "Average Ru (" + (isFinite(fC) ? fC : 0) + "% Ru Compensation → Ru·(1−f/100))");
@@ -1788,7 +1813,17 @@
       var r = rFirst + i, res = L.results[o.i], ir = res.ir || {}, flow = pnum(S.flow), Ia = -res.I_mA / 1000;
       put("A" + r, i + 1);
       var tv = pnum(o.v.t), tSch = pnum(sc.t1) + i * gap;
-      put("B" + r, isFinite(tv) && Math.abs(tv - tSch) < 1e-6 ? F(i ? "B" + (r - 1) + "+$F$5" : "B5", tv) : tv); put("C" + r, ir.E_applied); put("D" + r, Ia);
+      put("B" + r, isFinite(tv) && Math.abs(tv - tSch) < 1e-6 ? F(i ? "B" + (r - 1) + "+$F$5" : "B5", tv) : tv);
+      /* v1.9.1: C = E used, live from the sign audit block (BN..BQ): IF(minus = 1, −|E entered|, E entered) */
+      var qE = injEsrc(S.inj[o.i]), eEnt = pnum(qE.v), eNeg = injEnegOn(S.inj[o.i]);
+      put("BN" + r, i + 1);
+      if (isFinite(eEnt)) { put("BO" + r, eEnt); put("BP" + r, eNeg ? 1 : 0); }
+      if (isFinite(ir.E_applied)) put("C" + r, F('IF(BO' + r + '="","",IF(BP' + r + '=1,-ABS(BO' + r + '),BO' + r + '))', ir.E_applied));
+      put("D" + r, Ia);
+      /* uncompensated E vs RHE (value used by K5), live from C */
+      var eu = ir.noPh ? ir.E_applied : ir.E_applied + ir.E0 + ir.slope * pnum(S.pH);
+      if (isFinite(eu)) put("BQ" + r, ir.noPh ? F('IF(C' + r + '="","",C' + r + ')', eu) : F('IF(C' + r + '="","",C' + r + "+" + numLit(ir.E0) + "+" + numLit(ir.slope) + "*" + numLit(pnum(S.pH)) + ")", eu));
+      signRows.push(r);
       put("AC" + r, flow);
       ["AD", "AE", "AF"].forEach(function (cl, z) { put(cl + r, F("$" + ["S", "U", "W"][z] + "$3/AC" + r + "*60", 60 / flow)); });
       ["AG", "AH", "AI"].forEach(function (cl, z) { put(cl + r, F("D" + r + "*" + ["AD", "AE", "AF"][z] + r, Ia * 60 / flow)); });
@@ -1803,9 +1838,17 @@
       });
       /* FE table row */
       var rr = rFe0 + i;
-      put("A" + rr, i + 1); put("B" + rr, ir.E_RHE); put("C" + rr, F("D" + r + "/$S$6*10^3", -res.j));
+      put("A" + rr, i + 1);
+      /* v1.9.1: E_RHE live from C (E used): E_corr = C (CI) or C + |I|·Ru_unc (manual, I in D is negative → −D·K6); E_RHE = E_corr + E0_ref + slope·pH */
+      if (isFinite(ir.E_RHE)) {
+        var ecF = ci ? "C" + r : "(C" + r + "-D" + r + "*$K$6)";
+        var erF = 'IF(C' + r + '="","",' + ecF + (ir.noPh ? "" : "+" + numLit(ir.E0) + "+" + numLit(ir.slope) + "*" + numLit(pnum(S.pH))) + ")";
+        put("B" + rr, F(erF, ir.E_RHE));
+      } else put("B" + rr, ir.E_RHE);
+      put("C" + rr, F("D" + r + "/$S$6*10^3", -res.j));
       put("AB" + rr, F("SUM(D" + rr + ":AA" + rr + ")", res.total));
     });
+    if (isFinite(k5v)) put("K5", signRows.length ? F("AVERAGE(BQ" + signRows[0] + ":BQ" + signRows[signRows.length - 1] + ")", k5v) : k5v);
     /* Average ppm row (reference grouping: C4 and C5/C6 isomers summed) */
     put("A" + rAvgPpm, "Average Total C1-C6 (ppm)"); mg("A" + rAvgPpm, "D" + rAvgPpm);
     var av = function (c) { return "AVERAGE(" + c + rFirst + ":" + c + rLast + ")"; };
@@ -2334,6 +2377,7 @@
     document.querySelectorAll(".gc-cp-I").forEach(function (e) { e.hidden = S.cpmode !== "I"; });
     document.querySelectorAll(".gc-cp-j").forEach(function (e) { e.hidden = S.cpmode !== "j"; });
     document.querySelectorAll(".gc-e0-custom").forEach(function (e) { e.hidden = S.eref !== "custom"; });
+    refreshSigns();
     var help = $("gc-tech-help");
     if (help) help.textContent = S.technique === "CP"
       ? "CP: apply a fixed current; measure potential at each GC injection."
@@ -2408,11 +2452,13 @@
         cur = useJ
           ? '<label class="field" style="margin:0"><span class="field__label">|j| (mA cm⁻²)</span><input class="input" inputmode="decimal" data-ik="' + k + '" data-f="j" value="' + esc(inj.j == null ? "" : inj.j) + '" placeholder="e.g. 100"></label>'
           : '<label class="field" style="margin:0"><span class="field__label">|I| (mA)</span><input class="input" inputmode="decimal" data-ik="' + k + '" data-f="I" value="' + esc(inj.I == null ? "" : inj.I) + '" placeholder="e.g. 10"></label>';
-        cur += '<span class="gc-cell__out">E<sub>app</sub> ' + esc(S.Eset || "—") + " V</span>";
+        var eSetU = ES.signed(S.Eset, S.EsetNeg, S.Eneg);
+        cur += '<span class="gc-cell__out">E<sub>app</sub> ' + (isFinite(eSetU) ? esc(String(+eSetU.toPrecision(6))) : esc(S.Eset || "—")) + " V</span>";
       } else {
         var phJ = S.cpmode === "j" ? esc(S.jset) : esc(S.Iset);
         var lab = S.cpmode === "j" ? "|j| set" : "|I| set";
-        cur = '<label class="field" style="margin:0"><span class="field__label">E (V vs ref)</span><input class="input" inputmode="decimal" data-ik="' + k + '" data-f="E" value="' + esc(inj.E == null ? "" : inj.E) + '" placeholder="e.g. −1.00"></label>' +
+        var negS = injEnegOn(inj);
+        cur = '<label class="field" style="margin:0"><span class="field__label">E (V vs ref)</span><div class="esign">' + esignBtn(negS, String(k), "Sign of E at injection " + (k + 1)) + '<input class="input" inputmode="decimal" data-ik="' + k + '" data-f="E" value="' + esc(inj.E == null ? "" : inj.E) + '" placeholder="' + (negS ? "e.g. 1.00" : "e.g. −1.00") + '"></div></label>' +
           '<span class="gc-cell__out">' + lab + " " + phJ + "</span>";
       }
       return '<div class="gc-cur-row" data-k="' + k + '"><span class="gc-cur-row__t">' + esc(fmtT(inj.t)) + "</span>" + cur +
@@ -2508,6 +2554,24 @@
     });
   }
 
+  function refreshSigns() {
+    var cb = $("gc-eneg"); if (cb) cb.checked = !!S.Eneg;
+    ES.paint(document.querySelector('[data-esign="set"]'), setEnegOn(), "Applied potential sign");
+    ES.paint(document.querySelector('[data-esign="e0"]'), e0NegOn(), "Custom E° sign");
+    var note = $("gc-esign-note");
+    if (note) {
+      var u = ES.signed(S.Eset, S.EsetNeg, S.Eneg);
+      note.textContent = S.technique === "CP" ? "Tap − / + beside each injection's E to set its sign." :
+        (isFinite(u) ? "Applied potential used: " + (+u.toPrecision(6)) + " V" + (setEnegOn() ? " (minus sign applied)" : "") : "");
+    }
+  }
+  function refreshSignsLive() {
+    refreshSigns();
+    document.querySelectorAll('[data-esign]').forEach(function (b) {
+      var key = b.getAttribute("data-esign"); if (!/^\d+$/.test(key)) return;
+      var inj = S.inj[+key]; if (inj) ES.paint(b, injEnegOn(inj), "Sign of E at injection " + (+key + 1));
+    });
+  }
   function full() { migrate(); syncSched(); syncControls(); renderProducts(); renderInj(); renderCurrentStep(); renderSchedPreview(); update(); }
 
 
@@ -2534,7 +2598,7 @@
     var curBox = $("gc-current-step");
     if (curBox) curBox.addEventListener("input", function (e) {
       var k = e.target.dataset.ik; if (k == null) return;
-      var f = e.target.dataset.f; if (f === "j" || f === "I" || f === "E") { S.inj[k][f] = e.target.value; renderInj(); update(); renderIRTable(); }
+      var f = e.target.dataset.f; if (f === "j" || f === "I" || f === "E") { S.inj[k][f] = e.target.value; renderInj(); update(); renderIRTable(); refreshSignsLive(); }
     });
     function bindVal(id, key, cb) {
       var el = $(id); if (!el) return;
@@ -2545,6 +2609,22 @@
       bindVal("gc-" + k, k, function () { renderCurrentStep(); update(); });
     });
     bindVal("gc-notes", "notes", function () { save(); });
+    ["gc-Eset", "gc-E0"].forEach(function (id) { var el = $(id); if (el) el.addEventListener("input", function () { refreshSignsLive(); }); });
+    var enegCb = $("gc-eneg");
+    if (enegCb) enegCb.addEventListener("change", function () {
+      S.Eneg = enegCb.checked;
+      delete S.EsetNeg; (S.inj || []).forEach(function (r) { if (r) delete r.Eneg; });
+      renderInj(); renderCurrentStep(); update(); refreshSignsLive();
+    });
+    document.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-esign]"); if (!b) return;
+      var key = b.getAttribute("data-esign");
+      if (key === "set") flipField(S, "Eset", "EsetNeg", S.Eneg);
+      else if (key === "e0") flipField(S, "E0", "E0neg", false);
+      else if (/^\d+$/.test(key)) { var inj = S.inj[+key]; if (!inj) return; if (inj.E == null) inj.E = ""; flipField(inj, "E", "Eneg", S.Eneg); }
+      else return;
+      syncControls(); renderInj(); renderCurrentStep(); update(); refreshSignsLive();
+    });
     ["gc-eref", "gc-eref-cp"].forEach(function (id) {
       var el = $(id); if (!el) return;
       el.addEventListener("change", function (e) { S.eref = e.target.value; syncControls(); renderCurrentStep(); update(); });
@@ -2617,7 +2697,7 @@
         S.inj[k][f] = e.target.value;
         if (f === "t") { var u = $("gc-tunit-" + k); if (u) u.textContent = fmtT(e.target.value); }
       } else if (e.target.dataset.pid) S.inj[k].ppm[e.target.dataset.pid] = e.target.value;
-      update();
+      update(); if (f === "E") refreshSignsLive();
     });
     $("gc-injections").addEventListener("click", function (e) {
       var tab = e.target.closest("[data-inj-tab]");

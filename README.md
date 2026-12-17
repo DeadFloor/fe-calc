@@ -34,6 +34,18 @@ xdg-open /workspace/fe-calculator-suite/index.html
   - Excel: `ASF_hydrocarbons` and `ASF_oxygenates` sheets, live `SUMIFS` / `SLOPE` / `INTERCEPT` / `EXP` / `RSQ`; blank ln cells for N_n = 0 so the fit ignores them. Plot column A (n) vs column E (ln(W_n/n)).
 - **Tests:** `node test-v180.js`; `python3 e2e-v180.py [base_url]` (360×740 and 390×844).
 
+## v1.9.1 — minus-sign option for potentials (both pages)
+
+Phone numeric keypads (`inputmode="decimal"`, especially iOS) have no minus key, so every potential input now has a sign toggle.
+
+- **Sign rule (both pages):** negative = per-field toggle if set, else the run-level "all potentials negative" toggle, OR a minus typed in the field. E_used = −|E_entered| when negative, otherwise E_entered as typed. Switching a field toggle OFF also removes a typed minus, so the value becomes positive. Changing the run-level toggle clears per-field overrides.
+- **Buttons:** 48×48 px, show **+** (positive) or **−** (negative, dark background), with `aria-pressed`.
+- **Main calculator:** sign button beside the CA applied potential E, beside each CP injection E (injection card and step 6 rows), and beside the custom E°_ref. Run-level checkbox "Apply a minus sign to all potentials" in step 1 (CA and CP). The sign flows into E_applied, iR-corrected E_corr, E_RHE, the iR table (window 2–4), results, saved entries, auto-save and the history list. The custom E°_ref field was only shown in CA before; it is now shown in CP too.
+- **Stability page:** existing per-injection and run-level toggles now show +/− and follow a typed minus; switching off removes a typed minus. New sign button beside the custom E°_ref.
+- **Excel (main):** new block BN–BQ on the run sheet: Inj #, "E entered (V)", "Minus sign applied (1/0)", "E uncomp. vs RHE (V)". Column C (E) = `IF(BOn="","",IF(BPn=1,-ABS(BOn),BOn))`; E_RHE in column B of the FE table and K5 are now live formulas from C. Stability: custom E° has entered / sign rows in Meta_notes and a live IF; the "Minus sign applied" column also counts a typed minus.
+- **Old runs:** no sign flags stored → treated as off; stored values are not rewritten, so typed negatives stay negative.
+- **Tests:** `node test-v191.js`; `python3 e2e-v191.py [base_url]` (360×740 and 390×844, exports recalculated with LibreOffice).
+
 ## v1.9.0 — averaging window 2–4 (main calculator) and auto-save
 
 - **Averaging window (main calculator only):** default average = injections 2–4. "Average injections from [2] to [4]" inputs above the results table, plus an "In average" tick per injection (default: only 2–4 ticked). The mean ± SD column, average chart, partial current densities, mean potential, class breakdown, ASF α, history snapshot and Excel averages use this window. With fewer injections, the window uses what is available from #2 onward and says so. Runs saved by earlier versions get the default 2–4 (they had no window or ticks).

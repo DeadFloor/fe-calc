@@ -13,7 +13,7 @@ ok(A.isOff("a") === false, "opt-in again");
 ok(A.hhmmSGT(new Date("2026-12-17T00:29:00Z")) === "08:29", "SGT time 08:29, got " + A.hhmmSGT(new Date("2026-12-17T00:29:00Z")));
 ok(A.hhmmSGT(new Date("2026-12-17T16:05:00Z")) === "00:05", "SGT midnight, got " + A.hhmmSGT(new Date("2026-12-17T16:05:00Z")));
 var v = require("fs").readFileSync("./version.js", "utf8");
-ok(/APP_VERSION = "1\.9\.0"/.test(v), "version 1.9.0");
+ok(/APP_VERSION = "1\.9\.[0-9]+"/.test(v), "version 1.9.x");
 ok(require("fs").readFileSync("./sw.js", "utf8").indexOf("./autosave.js") > -1, "autosave.js cached by service worker");
 if (fails.length) { console.log("FAIL " + fails.length + "/" + n); fails.forEach(function (f) { console.log(" - " + f); }); process.exit(1); }
 console.log("test-v190: all " + n + " checks passed");

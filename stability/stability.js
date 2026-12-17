@@ -2,6 +2,7 @@
    to IndexedDB (localStorage fallback); the loaded .DTA trace is kept in IndexedDB only (too large for every record). */
 (function (root) {
   "use strict";
+  var ES = root.ESign;
   var C = root.StabCore, CUR = "fecalc.stability.current.v1", DB = "fecalc-stability", LSRUNS = "fecalc.stability.runs.v1";
   var upgraded = false, openSw = {}, S, M, DTA = null, DTAds = null, sel = 1, dirty = false, store = null, blobs = null;
   function $(id) { return document.getElementById(id); }
@@ -453,7 +454,7 @@
     var neg = C.injEneg(rec, S);
     box.innerHTML = '<div class="st-injhead"><b>Injection #' + sel + "</b> · " + C.fmtClock(j.ms) + " · t = " + Math.round(j.el) + " s · block " + (j.block + 1) + "</div>" +
       '<label class="field"><span class="field__label">E at this injection (V vs ' + esc(M.c.refLabel) + ')</span>' +
-      '<div class="st-esign"><button type="button" class="st-esign__btn' + (neg ? " is-on" : "") + '" id="ij-eneg" aria-pressed="' + (neg ? "true" : "false") + '" aria-label="Apply a minus sign to this potential" title="Apply a minus sign">−</button>' +
+      '<div class="st-esign"><button type="button" class="st-esign__btn esign__btn' + (neg ? " is-on" : "") + '" id="ij-eneg" aria-pressed="' + (neg ? "true" : "false") + '" aria-label="Sign of E at this injection: ' + (neg ? "negative (−), tap to make positive" : "positive (+), tap to make negative") + '" title="Minus sign">' + (neg ? "−" : "+") + '</button>' +
       '<input class="input" inputmode="decimal" data-inj="E" value="' + esc(rec.E || "") + '" placeholder="' + (neg ? "e.g. 1.85" : "e.g. −1.85") + '"></div></label>' +
       '<p class="gc-hint" id="ij-e-out"></p>' +
       (function () {
@@ -650,6 +651,13 @@
   /* ---------- full render (inputs) ---------- */
   function syncInputs() {
     document.querySelectorAll("[data-s]").forEach(function (e) { var k = e.getAttribute("data-s"); if (document.activeElement !== e) e.value = S[k] == null ? "" : S[k]; });
+    refreshE0Sign();
+  }
+  /* v1.9.1: custom E° sign toggle state */
+  function refreshE0Sign() {
+    var on = ES.neg(S.E0, S.E0neg, false), b = $("st-e0neg"); if (!b) return;
+    b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); b.textContent = on ? "−" : "+";
+    b.setAttribute("aria-label", "Custom E° sign: " + (on ? "negative (−), tap to make positive" : "positive (+), tap to make negative"));
   }
   function renderAll() {
     M = C.computeAll(S, DTA); syncInputs(); renderSwaps(); renderProdPick(); renderInjSelect(); renderInjEditor(); renderWindows(); compute();
@@ -757,10 +765,14 @@
       var t = e.target, k;
       if ((k = t.getAttribute("data-s"))) {
         if (k === "runStart") { var o0 = C.parseSGT(S.runStart), n0 = C.parseSGT(t.value), f0 = C.parseSGT(S.firstInj); if (isFinite(o0) && isFinite(n0) && isFinite(f0)) S.firstInj = C.toInputSGT(f0 + (n0 - o0)); }
-        S[k] = t.value; if (k === "eref") { var r = C.EREF[t.value]; if (r && r.E0 != null) S.E0 = String(r.E0); } var structural = /^(runStart|firstInj|interval|blockH|runH)$/.test(k); persist(); setDirty(true); if (structural) { M = C.computeAll(S, DTA); if (k === "runStart") syncInputs(); renderInjSelect(); renderInjEditor(); renderWindows(); } compute(); return; }
+        S[k] = t.value; if (k === "E0") refreshE0Sign(); if (k === "eref") { var r = C.EREF[t.value]; if (r && r.E0 != null) S.E0 = String(r.E0); } var structural = /^(runStart|firstInj|interval|blockH|runH)$/.test(k); persist(); setDirty(true); if (structural) { M = C.computeAll(S, DTA); if (k === "runStart") syncInputs(); renderInjSelect(); renderInjEditor(); renderWindows(); } compute(); return; }
       var sw = t.closest("[data-sw]");
       if (sw && t.getAttribute("data-swf")) { var src = swapSrc(+sw.getAttribute("data-sw")), f = t.getAttribute("data-swf"); src[f] = t.type === "checkbox" ? t.checked : t.value; if (f === "planned") src.pinned = true; if (f === "skip" && !t.checked) delete src.skip; persist(); setDirty(true); if (f === "planned" || f === "actual" || f === "skip") { M = C.computeAll(S, DTA); renderWindows(); renderInjEditor(); } compute(); return; }
-      if (t.getAttribute("data-inj") === "E") { (S.inj[sel] = S.inj[sel] || { ppm: {} }).E = t.value; changed(); return; }
+      if (t.getAttribute("data-inj") === "E") { var recE = S.inj[sel] = S.inj[sel] || { ppm: {} }; recE.E = t.value; changed();
+        var bE = $("ij-eneg"), negE = C.injEneg(recE, S);
+        if (bE) { bE.classList.toggle("is-on", negE); bE.setAttribute("aria-pressed", negE ? "true" : "false"); bE.textContent = negE ? "−" : "+";
+          bE.setAttribute("aria-label", "Sign of E at this injection: " + (negE ? "negative (−), tap to make positive" : "positive (+), tap to make negative")); }
+        return; }
       if ((k = t.getAttribute("data-ppm"))) { var rec = S.inj[sel] = S.inj[sel] || { ppm: {} }; rec.ppm = rec.ppm || {}; rec.ppm[k] = t.value; changed(); return; }
       if (t.id === "ij-ex") { var r2 = S.inj[sel] = S.inj[sel] || { ppm: {} }; r2.ex = t.checked; changed(); renderInjEditor(); renderInjOut(); return; }
       var win = t.closest("[data-win]");
@@ -818,7 +830,12 @@
         case "ij-prev": if (sel > 1) { sel--; renderInjSelect(); renderInjEditor(); compute(); } break;
         case "ij-next": if (sel < M.sch.injections.length) { sel++; renderInjSelect(); renderInjEditor(); compute(); } break;
         case "ij-now": sel = currentInj(); renderInjSelect(); renderInjEditor(); compute(); break;
-        case "ij-eneg": var recN = S.inj[sel] = S.inj[sel] || { ppm: {} }; recN.Eneg = !C.injEneg(recN, S); changed(); renderInjEditor(); renderInjOut(); break;
+        case "ij-eneg": var recN = S.inj[sel] = S.inj[sel] || { ppm: {} };
+          /* v1.9.1: turning OFF also removes a typed minus, so the potential really becomes positive */
+          if (C.injEneg(recN, S)) { recN.Eneg = false; recN.E = ES.strip(recN.E); } else recN.Eneg = true;
+          changed(); renderInjEditor(); renderInjOut(); break;
+        case "st-e0neg": if (ES.neg(S.E0, S.E0neg, false)) { S.E0neg = false; S.E0 = ES.strip(S.E0); } else S.E0neg = true;
+          syncInputs(); changed(); break;
         case "ij-ex-reset": if (S.inj[sel]) delete S.inj[sel].ex; changed(); renderInjEditor(); renderInjOut(); break;
         case "st-start-now": var nw = C.toInputSGT(Math.floor(nowMs() / 1000) * 1000), o1 = C.parseSGT(S.runStart), f1 = C.parseSGT(S.firstInj);
           if (!confirm("Set the run start (t₀) to now, " + C.fmtClock(C.parseSGT(nw)) + " SGT? The first injection keeps its offset and planned sample times are regenerated.")) break;

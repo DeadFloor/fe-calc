@@ -125,6 +125,12 @@
   function refresh() { return store.all().then(function (a) { list = a; render(); }); }
   function setDirty(v) { dirty = v; var b = $("hx-dirty"); if (b) b.hidden = !v; }
 
+  /* v1.9.1: show the signed applied potential (minus-sign toggles). */
+  function esetText(st) {
+    var ES = window.ESign; if (!ES) return st.Eset || "—";
+    var u = ES.signed(st.Eset, st.EsetNeg, st.Eneg);
+    return isFinite(u) ? String(+u.toPrecision(6)) : (st.Eset || "—");
+  }
   function render() {
     var box = $("hx-list"); if (!box) return;
     var rows = filterSort(list, $("hx-q").value, $("hx-sort").value);
@@ -132,7 +138,7 @@
     if (!rows.length) { box.innerHTML = '<p class="hx-empty">' + (list.length ? "No matches." : "No saved experiments yet. Use “Save experiment” after a run.") + "</p>"; return; }
     box.innerHTML = rows.map(function (r) {
       var s = r.snapshot || {}, st = r.state || {};
-      var cond = st.technique === "CP" ? ("CP · " + esc(s.I || ((st.Iset || "") + " mA"))) : ("CA · E " + esc(st.Eset || "—") + " V");
+      var cond = st.technique === "CP" ? ("CP · " + esc(s.I || ((st.Iset || "") + " mA"))) : ("CA · E " + esc(esetText(st)) + " V");
       var top = (s.top || []).map(function (t) { return esc(t.name) + " " + sig(t.fe, 3) + "%"; }).join(" · ");
       var meta = [r.catalyst, r.electrolyte].filter(Boolean).map(esc).join(" · ");
       return '<article class="hx-card' + (r.id === currentId ? " is-current" : "") + '" data-id="' + esc(r.id) + '">' +
@@ -160,7 +166,7 @@
     $("hx-s-cat").value = cur ? cur.catalyst : "";
     $("hx-s-elec").value = cur ? cur.electrolyte : "";
     $("hx-s-date").textContent = fmtDate(new Date().toISOString());
-    $("hx-s-cond").textContent = st.technique === "CP" ? ("CP · " + (st.cpmode === "j" ? st.jset + " mA cm⁻²" : st.Iset + " mA")) : ("CA · E " + (st.Eset || "—") + " V");
+    $("hx-s-cond").textContent = st.technique === "CP" ? ("CP · " + (st.cpmode === "j" ? st.jset + " mA cm⁻²" : st.Iset + " mA")) : ("CA · E " + esetText(st) + " V");
     $("hx-s-notes").textContent = st.notes ? st.notes : "(no observations entered)";
     var up = $("hx-s-update");
     up.hidden = !cur;

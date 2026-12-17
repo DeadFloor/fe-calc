@@ -63,7 +63,7 @@
           <label class="field st-gas-custom"><span class="field__label">Gas P (Pa)</span><input class="input" inputmode="decimal" data-s="P"></label>
           <label class="field"><span class="field__label">Electrolyte pH</span><input class="input" inputmode="decimal" data-s="pH" placeholder="e.g. 6.8"><span class="field__help">Blank → E vs reference only.</span></label>
           <label class="field"><span class="field__label">Reference electrode</span><select class="input" data-s="eref" id="st-eref"></select></label>
-          <label class="field st-e0"><span class="field__label">E°ref vs SHE (V)</span><input class="input" inputmode="decimal" data-s="E0"></label>
+          <label class="field st-e0"><span class="field__label">E°ref vs SHE (V)</span><div class="st-esign"><button type="button" class="st-esign__btn esign__btn" id="st-e0neg" data-esign="e0" aria-pressed="false" aria-label="Custom E° sign">+</button><input class="input" inputmode="decimal" data-s="E0"></div></label>
           <div class="field"><span class="field__label">Nernst slope</span>
             <div class="seg" role="radiogroup" data-seg="slopeMode"><button type="button" class="seg__btn" data-v="0591">0.0591 V</button><button type="button" class="seg__btn" data-v="nernst">2.303 RT/F</button></div></div>
           <div class="field gc-wide"><span class="field__label">iR compensation (chronopotentiometry)</span>
@@ -280,6 +280,7 @@
   <script src="../version.js"></script>
   <script src="../pwa.js" data-sw="../sw.js" data-scope="../" defer></script>
   <script src="../vendor/exceljs.min.js" defer></script>
+  <script src="../esign.js" defer></script>
   <script src="../user-compounds.js" defer></script>
   <script src="./stability-core.js" defer></script>
   <script src="../autosave.js" defer></script>

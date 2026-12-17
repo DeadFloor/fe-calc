@@ -408,7 +408,7 @@
   function cond(st) {
     var I_mA = pnum(st.I_mA), A = pnum(st.area), flow = pnum(st.flow);
     var std = st.gasRef !== "custom", T = std ? 273.15 : pnum(st.T), Pa = std ? 101325 : pnum(st.P);
-    var ref = EREF[st.eref] || EREF.agcl_sat, E0 = st.eref === "custom" ? pnum(st.E0) : ref.E0;
+    var ref = EREF[st.eref] || EREF.agcl_sat, E0 = st.eref === "custom" ? ES.signed(st.E0, st.E0neg, false) : ref.E0;
     /* iR mode: "ci" current interrupt (potentiostat compensates, E_corr = E) | "none" no correction (E_corr = E, uncompensated)
        | "manual" post-correction E_corr = E + |I|·Ru_unc (cathodic, as app.js) */
     var ir = st.irMode === "manual" || st.irMode === "none" ? st.irMode : "ci", ci = ir !== "manual", Ru = pnum(st.Ru), fC = st.fComp;
@@ -426,7 +426,9 @@
   }
   /* v1.7.0: optional minus on the potential at each injection. Type the magnitude; when the sign is on,
      E_used = −|E_entered| (already-negative entries stay negative). Per-injection rec.Eneg overrides the run-level st.Eneg. */
-  function injEneg(rec, st) { return rec && rec.Eneg != null ? !!rec.Eneg : !!(st && st.Eneg); }
+  /* v1.9.1: a typed minus also counts as "minus applied" (same rule as the main calculator, see esign.js). */
+  var ES = (typeof root !== "undefined" && root.ESign) || (typeof require === "function" ? require("../esign.js") : null);
+  function injEneg(rec, st) { var f = rec && rec.Eneg != null ? !!rec.Eneg : !!(st && st.Eneg); return f || ES.typedNeg(rec && rec.E); }
   function signedE(rec, st) {
     var E = pnum(rec && rec.E);
     if (!isFinite(E)) return NaN;
@@ -796,12 +798,18 @@
     meta("P", "Gas P for flow", c.P, "Pa", st.gasRef === "custom" ? "Custom P" : "Standard reference (101325 Pa)", "0");
     meta("ndot", "Molar gas flow ṅ_gas", Fm(MR("P") + "*(" + MR("flow") + "*1E-6/60)/(" + MR("R") + "*" + MR("T") + ")", c.ndot), "mol s^-1", "ṅ_gas = P·(flow·1e-6/60)/(R·T)", "0.000E+00");
     meta("eref", "Reference electrode", c.refLabel, "", "");
-    meta("E0", "E°ref (vs SHE)", isFinite(c.E0) ? c.E0 : null, "V", "", "0.000");
+    if (st.eref === "custom") {
+      /* v1.9.1: custom E° can carry a minus-sign toggle; E° used is a live formula on the entered value and the sign flag */
+      var e0ent = pnum(st.E0), e0neg = ES.neg(st.E0, st.E0neg, false);
+      meta("E0ent", "E°ref entered (custom, V vs SHE)", isFinite(e0ent) ? e0ent : null, "V", "", "0.000");
+      meta("E0neg", "Minus sign on custom E°ref (1/0)", isFinite(e0ent) ? (e0neg ? 1 : 0) : 0, "", "", "0");
+      meta("E0", "E°ref (vs SHE)", Fm('IF(' + MR("E0ent") + '="","",IF(' + MR("E0neg") + '=1,-ABS(' + MR("E0ent") + '),' + MR("E0ent") + '))', isFinite(c.E0) ? c.E0 : ""), "V", "Custom: = entered, or −|entered| if the minus sign is applied.", "0.000");
+    } else meta("E0", "E°ref (vs SHE)", isFinite(c.E0) ? c.E0 : null, "V", "", "0.000");
     meta("rhe", "E already vs RHE (1 = yes)", c.noPh ? 1 : 0, "", "", "0");
     meta("pH", "Electrolyte pH", num(st.pH), "", "Blank → no RHE conversion.", "0.00");
     meta("slope", "Nernst slope", c.slope, "V per pH", st.slopeMode === "nernst" ? "2.303·R·T/F" : "0.0591 V (25 °C)", "0.00000");
     meta("ir", "iR mode", c.ir === "manual" ? "Manual" : c.ir === "none" ? "None" : "CI", "", c.ir === "none" ? "None: no iR correction, E_corr = E as measured (uncompensated; Ru_unc not applied)." : c.ci ? "Current interrupt: compensated in real time by the potentiostat, E_corr = E (Ru_unc = 0)." : "Manual: E_corr = E + |I|·Ru_unc (cathodic).");
-    meta("Eneg", "Minus sign on injection potentials (default)", st.Eneg ? 1 : 0, "", "1 = E = −|E_entered| unless an injection overrides it. 0 = use E_entered as typed. See GC_injections “Minus sign applied”.", "0");
+    meta("Eneg", "Minus sign on injection potentials (default)", st.Eneg ? 1 : 0, "", "1 = E = −|E_entered| unless an injection overrides it. 0 = use E_entered as typed. A minus typed in the entry also counts. See GC_injections “Minus sign applied”.", "0");
     meta("Ru", "Ru", num(st.Ru), "Ω", "", "0.00");
     meta("f", "% compensated during run", num(st.fComp), "%", "Capped at 95 %; 100 → no correction.", "0");
     meta("Ruu", "Ru_unc", Fm('IF(OR(' + MR("ir") + '="CI",' + MR("ir") + '="None"),0,IF(N(' + MR("f") + ')>=100,0,IF(' + MR("Ru") + '="","",' + MR("Ru") + '*(1-MIN(N(' + MR("f") + '),95)/100))))', c.RuUnc), "Ω", "Ru_unc = Ru·(1 − min(f,95)/100)", "0.000");
