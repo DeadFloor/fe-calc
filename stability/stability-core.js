@@ -838,7 +838,7 @@
     meta("exFirst", "Exclude first injection after each " + evW, st.exFirst === false ? "No" : "Yes", "", "Default exclusions per gas block: " + (sch.exPerBlock || []).map(function (n, i) { return "B" + (i + 1) + " " + n; }).join(", ") + ". Manual per-injection overrides apply on top.");
     meta("guard", (smp ? "Sample" : "Swap") + "–injection guard", sch.guard, "s", (smp ? "Samples" : "Swaps") + " closer than this to an injection are flagged.", "0");
     meta("thr", "H2 FE warning threshold", num(st.h2Thresh), "percentage points", "Flag a block when FE_H2 exceeds the first block with data by more than this.", "0.0");
-    gas.concat(liq).forEach(function (p) { meta("n_" + p.id, "n_e " + prodDisplay(p), p.n, "e^-", p.user ? "User compound (v1.8.0): n entered by the user" + (p.formula ? "; formula " + p.formula : "") + "; " + p.phase + " product" : "Ne = 4C + H − 2O of " + p.formula + " (neutral product from CO2), computed from the formula; " + p.phase + " product", "0"); });
+    gas.concat(liq).forEach(function (p) { meta("n_" + p.id, "n_e " + prodDisplay(p), p.n, "e^-", p.user ? "User compound: n entered by the user" + (p.formula ? "; formula " + p.formula : "") + "; " + p.phase + " product" : "Ne = 4C + H − 2O of " + p.formula + " (neutral product from CO2), computed from the formula; " + p.phase + " product", "0"); });
     var notes = [
       ["Gas FE", "FE_i (%) = n_i·F·(ppm_i·1e-6)·ṅ_gas / |I| ·100. A blank ppm means not measured and stays blank (enter 0 for not detected); totals sum the entered products."],
       ["Partial j", "j_i (mA cm^-2) = FE_i/100 · |I|/A"],

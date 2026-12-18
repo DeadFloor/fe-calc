@@ -1679,7 +1679,7 @@
     return [
       ["technique", S.technique],
       ["E_set (V)", S.technique === "CP" ? S.Eset : (isFinite(ES.signed(S.Eset, S.EsetNeg, S.Eneg)) ? ES.signed(S.Eset, S.EsetNeg, S.Eneg) : S.Eset)],
-      ["minus_sign_all_potentials (v1.9.1)", S.Eneg ? 1 : 0],
+      ["minus_sign_all_potentials", S.Eneg ? 1 : 0],
       ["I_set (mA)", S.Iset],
       ["j_set (mA cm^-2)", S.jset],
       ["current_entry", S.imode],
@@ -1754,7 +1754,7 @@
     function RR(r) { return r >= 24 ? r + 2 * off : r > 10 ? r + off : r; } /* rows below the GC block shift by off, below the FE block by 2·off */
     var signRows = [];
     function numLit(v) { return isFinite(v) ? String(+v.toPrecision(12)) : "0"; }
-    put("BN9", "Potential sign (v1.9.1)");
+    put("BN9", "Potential sign");
     put("BN10", "Inj"); put("BO10", "E entered (V)"); put("BP10", "Minus sign applied (1/0)"); put("BQ10", "E uncomp. vs RHE (V)");
     var rFirst = 11, rLast = 10 + N, rAvgPpm = RR(15), rFeH1 = RR(16), rFeH2 = RR(17), rFe0 = RR(18), rFeAvg = rFe0 + N;
     var rLiqT = RR(24), rLiqH = RR(25), rWE = RR(26), rCE = RR(27), rQw = RR(28), rQc = RR(29), rLFE = RR(30);
@@ -1975,7 +1975,7 @@
     function writeAvgBlock(t) {
       var Wx = avgWindow(L.order);
       t = 2;
-      put("BF" + t, "Averaging window (v1.8.1)");
+      put("BF" + t, "Averaging window");
       put("BF" + (t + 1), "Average injections from"); put("BH" + (t + 1), Wx.from);
       put("BI" + (t + 1), "to"); put("BJ" + (t + 1), Wx.to);
       put("BK" + (t + 1), "Injections"); put("BL" + (t + 1), nAll);
@@ -1986,7 +1986,7 @@
     var ref = { ws: ws, name: nm, merges: merges, rows: { first: rFirst, last: rLast, avgPpm: rAvgPpm, feH1: rFeH1, feH2: rFeH2, fe0: rFe0, feAvg: rFeAvg, liqT: rLiqT, liqH: rLiqH, we: rWE, ce: rCE, qw: rQw, qc: rQc, lfe: rLFE, ov: rOv, ovH: rOvH, ovFE: rOvFE, ovJ: rOvJ, fm: rFm, C: rC, H: rH, O: rO, Ne: rNe, ex: rEx, exFE: rExFE, exJ: rExJ, exC: rExC, exNe: rExNe } };
     if (!extra.length) { writeAvgBlock(Math.max(maxR + 1, rExNe) + 3); ws["!ref"] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(maxR, 1), c: Math.max(maxC, 64) } }); return ref; }
     var x0 = Math.max(maxR + 1, rExNe) + 3; /* 1-based first row of the block */
-    put("A" + x0, "Additional products (v1.8.0): 2-methylpentane, cis-3-hexene, trans-3-hexene, saved compounds and Custom rows");
+    put("A" + x0, "Additional products: 2-methylpentane, cis-3-hexene, trans-3-hexene, saved compounds and Custom rows");
     put("A" + (x0 + 1), "Gas FE (%) = n·F·(ppm·1e-6)·ṅ / |I|·100, ṅ = P·(flow·1e-6/60)/(R·T); liquid FE (%) = n·F·(c_WE·V_W + c_CE·V_C)/Q·100. j_i = FE_i/100·|j|. Blank = not measured.");
     var h1 = x0 + 2, h2 = x0 + 3;
     ["Product", "Phase", "Formula", "n (e⁻)"].forEach(function (lab, i) { put(colL(i) + h1, lab); mg(colL(i) + h1, colL(i) + h2); });
@@ -2086,7 +2086,7 @@
   function classSheetAOA(ref) {
     var rows = buildClassSheetData(ref), aoa = [];
     var cs0 = null;
-    aoa.push(["FE by product class (v1.8.0)"]);
+    aoa.push(["FE by product class (v" + (root.APP_VERSION || "") + ")"]); /* v1.9.4: title shows the app version */
     aoa.push(["Gas FE = mean over the averaged injections (averaging window, 2-4 by default); liquid FE = Q-based. Class FE = SUMIF over the Class column. Hydrocarbons = CₓHᵧ, HER = H₂, oxygenates = products containing O (formate included), CO = CO."]);
     aoa.push(["Product", "Class", "C number", "n (e⁻)", "Measured by", "FE (%)", "FE basis"]);
     var first = 4;
@@ -2160,7 +2160,7 @@
       return cs.rows.reduce(function (a, r, k) { return a + (r.cls === lab(key) && r.cnum != null && +r.cnum === n && isFinite(vals[k]) ? vals[k] : 0); }, 0);
     }
     var feVals = cs.rows.map(function (r) { return r.feVal; });
-    put("A" + t0, "C1-C6 breakdown (v1.9.3): hydrocarbons and oxygenates");
+    put("A" + t0, "C1-C6 breakdown: hydrocarbons and oxygenates");
     put("A" + (t0 + 1), "Each cell sums the products of that class with that carbon number (isomers summed; user compounds by their C number; compounds without a C number are left out). Gas FE = mean over the averaged injections; liquid FE = Q-based. Total = sum of C1-C6.");
     var tables = [["FE (%)", rngF, feVals, t0 + 2], ["j (mA cm^-2)", rngI, jVals, t0 + 7]];
     var layout = {};
@@ -2186,7 +2186,7 @@
   function addClassSheetPlain(wb, ref) {
     var X = root.XLSX, cs = classSheetAOA(ref), ws = X.utils.aoa_to_sheet(cs.aoa);
     classFormulas(cs, function (a1, f, v) { if (f) { ws[a1] = { t: "n", f: f }; if (isFinite(v)) ws[a1].v = v; } else if (isFinite(v)) ws[a1] = { t: "n", v: v }; });
-    classExtras(GC._classSheet, function (a1, v) {
+    classExtras(cs, function (a1, v) {
       if (v && typeof v === "object") { ws[a1] = { t: "n", f: v.f }; if (typeof v.v === "number" && isFinite(v.v)) ws[a1].v = v.v; }
       else if (typeof v === "number") { if (isFinite(v)) ws[a1] = { t: "n", v: v }; }
       else if (v != null && v !== "") ws[a1] = { t: "s", v: String(v) };

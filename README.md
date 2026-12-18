@@ -34,6 +34,13 @@ xdg-open /workspace/fe-calculator-suite/index.html
   - Excel: `ASF_hydrocarbons` and `ASF_oxygenates` sheets, live `SUMIFS` / `SLOPE` / `INTERCEPT` / `EXP` / `RSQ`; blank ln cells for N_n = 0 so the fit ignores them. Plot column A (n) vs column E (ln(W_n/n)).
 - **Tests:** `node test-v180.js`; `python3 e2e-v180.py [base_url]` (360×740 and 390×844).
 
+## v1.9.4 — Excel labels: version tags
+
+- **Class_breakdown!A1** now shows the app version from version.js: "FE by product class (v1.9.4)". It was a fixed "(v1.8.0)", the version in which the sheet was introduced.
+- **Stale feature version tags removed** from exported labels: Run BN9 "Potential sign", the Run "Averaging window" and "Additional products: …" titles, Meta_notes "minus_sign_all_potentials", the Class_breakdown "C1-C6 breakdown: …" title, and the stability Meta note "User compound: …". Cell positions and formulas are unchanged.
+- **Fix:** the plain (SheetJS fallback) Excel export failed in v1.9.3 because the class sheet extras were passed an object without the class list; it now exports again. The earlier plain-export test did not actually disable ExcelJS (the page reload loaded it again); the test now disables it reliably.
+- **Tests:** node test-v194.js; python3 e2e-v194.py [base_url] (360×740 and 390×844; styled, plain and stability exports; LibreOffice recalculation; offline reload).
+
 ## v1.9.3 — Excel export: class breakdown with partial current density and C1–C6 tables
 
 - **Sheet `Class_breakdown` (main calculator export) extended, no new sheet.** Existing product rows (A–H) get column **I "j (mA cm^-2)"**: per-product partial current density `=IF(OR(F="",'Run'!$F$7=""),"",F/100*'Run'!$F$7)` (positive magnitude, existing convention).
